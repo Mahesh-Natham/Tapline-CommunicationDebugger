@@ -47,6 +47,7 @@ def test_virtual_two_direction_capture_and_reopen(client):
         assert r.status_code == 200, r.text
         status = r.json()
         assert status["passive_tap"] and status["mode"] == "sniff"
+        assert status["tap_ports"] == {"controller": os.ttyname(s1), "display": os.ttyname(s2)}
         assert client.post("/api/mode", json={"mode": "send"}).status_code == 403
         assert client.post("/api/send", json={"hex":"AA"}).status_code == 403
         mark = client.post("/api/markers", json={"label": "Pressed UP"}).json()
@@ -75,6 +76,7 @@ def test_virtual_two_direction_capture_and_reopen(client):
         loaded = client.post("/api/sessions/load", json={"name": status["session"]}).json()
         assert loaded["rx_by_channel"] == stopped["rx_by_channel"]
         assert loaded["passive_tap"] and not loaded["running"]
+        assert loaded["tap_ports"] == status["tap_ports"]
     finally:
         for fd in (m1, s1, m2, s2):
             os.close(fd)

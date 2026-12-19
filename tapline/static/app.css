@@ -373,3 +373,92 @@ body:not(.send-mode) #composeBox { opacity: .45; pointer-events: none; }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
 }
+
+/* ---------- approved Wire Map workspace ---------- */
+:root {
+  --bg:#e8eef2; --panel:#fbfcfd; --ink:#142736; --muted:#4c6575;
+  --line:#cbd8e0; --line-strong:#a9bdcb; --accent:#175b9f; --accent-ink:#154a7c;
+  --accent-weak:#e4effa; --teal:#a44132; --teal-weak:#faede8;
+}
+#topbar { background:#f9fbfc; color:var(--ink); border-bottom-color:var(--line); }
+.brand small,.local-indicator { color:var(--muted); }
+.brand svg rect { fill:#17354b; }
+#topbar #guideBtn { color:var(--ink); background:var(--panel); border-color:var(--line-strong); }
+#topbar #guideBtn:hover { background:var(--accent-weak); }
+#connection { background:#f4f8fa; }
+#main { grid-template-columns:minmax(0,1.55fr) minmax(360px,1fr); grid-template-rows:auto minmax(0,1fr); gap:10px; padding:10px var(--gutter) 0; background:var(--bg); overflow:auto; }
+#framesPane,#sidePane { border:1px solid var(--line); min-height:235px; }
+#eventScope {
+  --scope:#fbfcfd; --scope-muted:#526c7b; --scope-line:#c2d2dc; --display:#a44132; --controller:#216bb5;
+  grid-column:1/-1; min-width:0; background:var(--scope); color:var(--ink); border:1px solid var(--line); padding:12px 15px 9px;
+}
+.scope-kicker { text-transform:uppercase; font:650 10px/1.35 var(--mono); letter-spacing:.1em; color:#476477; }
+.scope-head h2 { margin:2px 0 1px; font-size:clamp(23px,3vw,32px); font-weight:740; line-height:1.1; letter-spacing:-.035em; overflow-wrap:anywhere; }
+.scope-head > div { min-width:0; }
+.scope-head p { color:var(--scope-muted); }
+.mark-action { background:#17354b; color:#fff; border-color:#17354b; }
+.mark-action:hover { background:#284d66; }
+.mark-action kbd { color:#fff; border-color:#7898ae; background:#26495e; }
+.scope-controls { align-items:end; }
+.scope-field select { color:var(--ink); background:#f4f8fa; border-color:var(--line-strong); }
+.scope-switch { display:inline-flex; margin-left:auto; gap:2px; }
+.scope-switch button { color:var(--muted); font-size:11px; padding:4px 7px; border-color:transparent; background:transparent; white-space:nowrap; }
+.scope-switch button[aria-pressed=true] { color:var(--accent-ink); border-color:#afc6d9; background:#e8f1f9; }
+.inline-marker form { background:#eef4f8; }
+.inline-marker label { color:var(--ink); }
+.inline-marker input { background:white; color:var(--ink); border-color:var(--line-strong); }
+.inline-marker input::placeholder { color:var(--muted); }
+#wireMap { margin:0; }
+.wire-sheet {
+  position:relative; min-height:96px; background:#eff5f8 radial-gradient(circle,#c2d4df 1px,transparent 1.1px) 0 0 / 15px 15px;
+  border:1px solid #cad8e2; overflow:hidden;
+}
+.wire-sheet svg { display:block; width:100%; margin:auto; max-height:232px; }
+.wire-line { position:absolute; width:55%; left:54.6%; }
+.wire-line-display { --wire-color:#9b392d; --wire-back:#fff3ef; top:36%; }
+.wire-line-controller { --wire-color:#19598f; --wire-back:#e8f2ff; top:60%; }
+.wire-mobile-label { display:none; }
+.wire-packet {
+  transform:translateY(-50%); font:600 clamp(10px,1.06vw,13px)/1.25 var(--mono); padding:8px 9px; max-width:65%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  display:block; color:var(--wire-color); background:var(--wire-back); border:1px solid currentColor;
+}
+.wire-packet:hover:not(:disabled),.wire-packet[aria-pressed=true] { outline:1px solid currentColor; outline-offset:1px; }
+.wire-packet:disabled { opacity:1; color:#4b6778; background:#f4f8fb; border-color:#a8bbc7; cursor:default; }
+.wire-ports { position:absolute; bottom:12px; left:3%; right:3%; display:flex; justify-content:space-between; gap:12px; min-width:0; }
+.wire-ports span { color:#365669; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; font:11px/1.25 var(--mono); }
+.wire-ports b { font-weight:650; }
+#wireMap figcaption { color:var(--scope-muted); font-size:11px; margin-top:4px; }
+.wire-inspect-note { font:11px/1.4 var(--mono); color:#365a71; padding:6px 7px; border-left:2px solid #9ebcd2; margin:0 0 8px; background:#eff5f9; }
+.scope-axis { color:var(--muted); background:#edf3f7; }
+.scope-axis > div span:nth-child(2) { color:#7a501b; }
+.scope-lane > span small { color:var(--muted); }
+.scope-track { background:repeating-linear-gradient(90deg, transparent 0, transparent calc(12.5% - 1px), #c9d8e2 calc(12.5% - 1px), #c9d8e2 12.5%); }
+.scope-track::after { background:#b28e4e; }
+.trace-tick:hover,.trace-tick[aria-pressed=true] { outline-color:#19384f; }
+.trace-packet { color:var(--ink); background:#f2f6f9; border-color:#bbcdd9; }
+.trace-packet[aria-pressed=true] { background:#e4effa; }
+#eventChangesBody { color:var(--ink); }
+.chan.d2c { color:#8b392e; }
+@media (min-width: 1100px) {
+  /* Match the diagram’s coordinate system to the packet overlay at wide window sizes. */
+  .wire-sheet { max-width:1200px; margin-inline:auto; }
+  .wire-sheet svg { max-height:none; height:auto; }
+}
+@media (max-width:960px) {
+  #main { grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto auto; }
+}
+@media (max-width:680px) {
+  #eventScope { padding:10px; }
+  .scope-switch { margin-left:0; }
+  .wire-sheet { background-size:12px 12px; padding:8px; display:grid; gap:6px; }
+  .wire-sheet svg { display:none; }
+  .wire-line { position:static; width:auto; padding-left:7px; border-left:2px solid var(--wire-color); }
+  .wire-mobile-label { display:block; color:var(--wire-color); font-size:11px; font-weight:bold; }
+  .wire-packet { transform:none; max-width:100%; margin-top:3px; padding:4px 6px; font-size:11px; }
+  .wire-ports { position:static; flex-wrap:wrap; gap:4px 12px; }
+}
+
+.capture-summary { display:none; color:#416174; font:11px/1.4 var(--mono); margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.capture-folded #sourceGroup,.capture-folded #hintbar:not(.problem),.capture-folded #modeSeg,.capture-folded #workspaceTitle { display:none; }
+.capture-folded .setup-header { margin-bottom:0; }
+.capture-folded .capture-summary { display:block; }

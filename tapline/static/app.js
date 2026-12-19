@@ -132,6 +132,7 @@ function onSourceChange() {
   $("#srcHint").innerHTML = sourceHint(v, kind);
   $("#secondWrap").classList.toggle("other-source", kind !== "serial" || $("#link").value === "rs485");
   updateTapControls();
+  updateScopeView();
 }
 function sourceHint(v, kind) {
   if (kind === "tap") return "Passive TTL UART · one adapter per TX line. Leave adapter TX, power and handshake pins disconnected. <b>Check Wiring first.</b>";
@@ -226,6 +227,11 @@ async function startNow(src) {
 }
 
 /* ---------------- status ---------------- */
+function setSetupFolded(folded) {
+  $("#connection").classList.toggle("capture-folded", folded);
+  $("#settingsToggle").setAttribute("aria-expanded", String(!folded));
+}
+
 function updateTapControls() {
   const locked = S.status.passive_tap || $("#source").value === "uart-tap";
   const send = $("#modeSeg [data-mode=send]");
@@ -235,8 +241,18 @@ function updateTapControls() {
   $("#editSend").disabled = !!locked;
 }
 function applyStatus(st) {
+  const previouslyTapping = S.status.running && S.status.passive_tap;
+  const tapping = st.running && st.passive_tap;
   S.status = st;
+  if (tapping && !previouslyTapping) setSetupFolded(true);
+  if (!tapping && previouslyTapping) setSetupFolded(false);
+  $("#settingsToggle").classList.toggle("hidden", !tapping);
+  $("#captureSummary").classList.toggle("hidden", !tapping);
+  $("#captureSummary").textContent = tapping
+    ? `Display TX · ${st.tap_ports?.display || "not recorded"}   /   Controller TX · ${st.tap_ports?.controller || "not recorded"}`
+    : "";
   updateTapControls();
+  updateScopeView();
   const counts = st.rx_by_channel || {};
   const directional = st.passive_tap || "ctrl→disp" in counts || "disp→ctrl" in counts;
   $("#lineStats").classList.toggle("hidden", !directional);
@@ -435,6 +451,7 @@ async function loadOlder() {
 }
 function selectFrame(id, scroll) {
   S.selected = id;
+  if (traceIndex !== null) paintWirePackets();
   $$("#eventScope [data-event-frame]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.eventFrame === id)));
   $$(".frow.sel").forEach(r => r.classList.remove("sel"));
   const row = $(`.frow[data-id="${id}"]`);
@@ -458,6 +475,7 @@ async function inspect(id, opts = {}) {
   const bytes = bytesOf(f.hex);
   $("#inspTitle").textContent = `Message #${f.id}`;
   $("#inspMeta").textContent = `· ${fmtTime(f.t_start)} · ${chanLabel(f.channel)} · ${bytes.length} bytes`;
+  updateWireInspector(f);
   S.selRange = null; S.hitCells = opts.hit || null;
   $("#fieldForm").classList.add("hidden"); $("#selInfo").classList.add("hidden"); $("#diffBox").classList.add("hidden");
   let dec = { values: {}, fields: [], type: null, checksum_ok: null };
@@ -624,6 +642,75 @@ const TRACE_CHANNELS = [
   ["ctrl→disp", "#controllerTrack", "#controllerFrames", "controller"]
 ];
 let traceIndex = null, traceRequest = 0, traceTimer = null, traceSignature = "";
+let scopeView = store("tl.eventView") === "timeline" ? "timeline" : "wire";
+let wireFrames = [];
+const WIRE_PORTS = [
+  ["display", "disp→ctrl", "#wireDisplayPort", "#wireDisplayPacket"],
+  ["controller", "ctrl→disp", "#wireControllerPort", "#wireControllerPacket"]
+];
+function setWirePorts() {
+  for (const [device,, selector] of WIRE_PORTS) {
+    const port = S.status.tap_ports?.[device];
+    const el = $(selector);
+    el.textContent = port ? `${port} · adapter RX` : S.status.source_kind === "simulator" ? "Simulator" : "not assigned";
+    el.title = port || "";
+  }
+}
+function updateScopeView() {
+  const source = S.status.source_kind || $("#source").value;
+  const supported = ["uart-tap", "simulator"].includes(source);
+  const map = supported && scopeView === "wire";
+  $("#scopeView").classList.toggle("hidden", !supported);
+  $("#wireMap").classList.toggle("hidden", !map);
+  $("#eventLanes").classList.toggle("hidden", map);
+  $$("#scopeView [data-scope-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.scopeView === scopeView)));
+  $("#scopeSubtitle").textContent = map
+    ? "See what traveled in each direction around a display action."
+    : "Host receive times, not a wire waveform.";
+  setWirePorts();
+  updateScopeTitle();
+}
+function updateScopeTitle() {
+  const m = traceIndex === null ? null : S.markers[traceIndex];
+  $("#scopeTitle").textContent = m ? m.label : $("#wireMap").classList.contains("hidden") ? "Event trace" : "Wire Map";
+  $("#scopeKicker").textContent = m ? `Marked display action · ${String(traceIndex + 1).padStart(2,"0")}` : "Display bench";
+  $("#wireMarkAnchor").classList.toggle("hidden", !m);
+}
+function paintWirePackets(empty = "No frame in window") {
+  for (const [, channel,, selector] of WIRE_PORTS) {
+    const frames = wireFrames.filter(f => f.channel === channel);
+    // One featured frame per wire. The chronological list still exposes every returned frame.
+    const f = frames.find(x => x.id === S.selected) || frames.find(x => x.delta_ms >= 0) || frames.at(-1);
+    const btn = $(selector);
+    btn.disabled = !f;
+    if (!f) {
+      delete btn.dataset.eventFrame;
+      btn.textContent = empty;
+      btn.removeAttribute("aria-label");
+      btn.removeAttribute("aria-pressed");
+      btn.title = "";
+    } else {
+      const preview = f.hex.split(" ").slice(0, 6).join(" ") + (f.length > 6 ? " …" : "");
+      btn.dataset.eventFrame = f.id;
+      btn.textContent = `${markDelta(f.delta_ms)} · ${preview}`;
+      btn.title = `#${f.id} · ${chanLabel(f.channel)} · ${f.length} B · ${f.hex}`;
+      btn.setAttribute("aria-label", `Inspect ${chanLabel(f.channel)} frame ${f.id} at ${markDelta(f.delta_ms)}`);
+      btn.setAttribute("aria-pressed", String(S.selected === f.id));
+    }
+  }
+}
+function updateWireInspector(f) {
+  const channel = WIRE_PORTS.find(([,name]) => name === f?.channel);
+  const port = channel && S.status.tap_ports?.[channel[0]];
+  const match = wireFrames.find(x => x.id === f?.id);
+  const parts = [];
+  if (port) parts.push(`Adapter RX: ${port}`);
+  if (match) parts.push(`${markDelta(match.delta_ms)} from marked action (host)`);
+  const el = $("#wireInspectSource");
+  el.textContent = parts.join("  ·  ");
+  el.classList.toggle("hidden", !parts.length);
+}
+
 function markDelta(ms) {
   return ms === 0 ? "0 ms" : `${ms > 0 ? "+" : "−"}${Math.abs(ms).toFixed(1)} ms`;
 }
@@ -637,6 +724,10 @@ function resetTrace() {
   ++traceRequest;
   traceIndex = null;
   traceSignature = "";
+  wireFrames = [];
+  updateScopeTitle();
+  paintWirePackets("Waiting for a marker");
+  updateWireInspector(S.byId.get(S.selected));
   clearTimeout(traceTimer);
   traceTimer = null;
   $("#eventSelect").value = "";
@@ -680,6 +771,9 @@ function renderTrace(data, m) {
     }).join("");
   }
   all.sort((x,y) => x.delta_ms-y.delta_ms || x.id-y.id);
+  wireFrames = all;
+  paintWirePackets();
+  updateWireInspector(S.byId.get(S.selected));
   $("#eventPackets").innerHTML = all.map(f => `<button class="trace-packet ${f.className}" type="button" data-event-frame="${f.id}" aria-pressed="${S.selected === f.id}"
     title="${esc(chanLabel(f.channel))} · ${esc(f.hex)}" aria-label="${esc(chanLabel(f.channel))} frame ${f.id}, ${markDelta(f.delta_ms)}"><span>#${f.id}</span> ${markDelta(f.delta_ms)}</button>`).join("");
   $("#eventPackets").classList.toggle("hidden", !all.length);
@@ -700,12 +794,16 @@ async function whatChanged(i, { live = false } = {}) {
   const s = traceWindow(), request = ++traceRequest;
   if (!live) {
     traceSignature = "";
+    wireFrames = [];
+    paintWirePackets("Reading frames…");
+    updateWireInspector(S.byId.get(S.selected));
     for (const [, track, count] of TRACE_CHANNELS) { $(track).replaceChildren(); $(count).textContent = "—"; }
     $("#eventPackets").classList.add("hidden");
     $("#eventChanges").classList.add("hidden");
     $("#eventStatus").textContent = "Reading frames…";
   }
   traceIndex = i;
+  updateScopeTitle();
   $("#eventSelect").value = String(i);
   updateTraceAxis();
   try {
@@ -717,7 +815,10 @@ async function whatChanged(i, { live = false } = {}) {
       renderTrace(data, m);
     }
   } catch (err) {
-    if (request === traceRequest) $("#eventStatus").textContent = "Could not load event traffic: " + err.message;
+    if (request === traceRequest) {
+      if (!wireFrames.length) paintWirePackets("Frame lookup failed");
+      $("#eventStatus").textContent = "Could not load event traffic: " + err.message;
+    }
   }
 }
 function refreshTraceSoon() {
@@ -1100,8 +1201,15 @@ function bind() {
   $("#copyHex").onclick = () => { const f = S.byId.get(S.selected); if (f) navigator.clipboard?.writeText(f.hex).then(() => toast("Copied")).catch(() => toast(f.hex)); };
   $("#editSend").onclick = editAndSend;
   $$(".tabs button").forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+  $("#settingsToggle").onclick = () => setSetupFolded(!$("#connection").classList.contains("capture-folded"));
   $("#markBtn").onclick = openMarker;
   $("#markerForm").onsubmit = addMarker;
+  $("#scopeView").addEventListener("click", e => {
+    const b = e.target.closest("[data-scope-view]"); if (!b) return;
+    scopeView = b.dataset.scopeView;
+    store("tl.eventView", scopeView);
+    updateScopeView();
+  });
   $("#eventSelect").onchange = e => e.target.value === "" ? resetTrace() : whatChanged(+e.target.value);
   $("#eventWindow").onchange = () => { updateTraceAxis(); if (traceIndex !== null) whatChanged(traceIndex); };
   $("#eventScope").addEventListener("click", e => {

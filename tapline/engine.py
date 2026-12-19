@@ -54,6 +54,7 @@ class Engine:
         self.sources: list[Source] = []
         self.source_label = ""
         self.source_kind = ""
+        self.tap_ports: dict[str, str] = {}
         self.chunks: list[Chunk] = []
         self.rx_bytes = 0
         self.rx_by_channel: dict[str, int] = {}
@@ -92,7 +93,7 @@ class Engine:
             "project": self.project.name if self.project else None, "session": self.session_name,
             "repeating": bool(self._repeat and not self._repeat.done()),
             "link": self.link, "passive_tap": self.source_kind == "uart-tap",
-            "rx_by_channel": dict(self.rx_by_channel),
+            "rx_by_channel": dict(self.rx_by_channel), "tap_ports": dict(self.tap_ports),
             "pico": self.pico.port if self.pico else None,
         }
 
@@ -160,6 +161,7 @@ class Engine:
                 await s.stop()
             raise EngineError(str(e)) from e
         self.sources, self.source_label, self.source_kind = sources, label, kind
+        self.tap_ports = {"controller": cfg.port, "display": cfg2.port} if kind == "uart-tap" else {}
         if kind == "uart-tap":
             self.mode = "sniff"
         self.link = link
@@ -485,8 +487,13 @@ class Engine:
         self.chunks, self.markers = chunks, markers
         self.link = meta.get("link", "ttl")
         self.source_kind = meta.get("source", "")
+        self.tap_ports = {}
         if self.source_kind == "uart-tap":
             self.mode = "sniff"
+            for label, key in (("controller", "config"), ("display", "config2")):
+                config = meta.get(key)
+                if isinstance(config, dict) and isinstance(config.get("port"), str):
+                    self.tap_ports[label] = config["port"]
         self.error = None
         self.rx_by_channel = {}
         for c in chunks:
@@ -570,6 +577,7 @@ class Engine:
         self.invalidate_types()
         self.session_name = None
         self.source_label = self.source_kind = ""
+        self.tap_ports = {}
         self.mode = "sniff"
         self.rx_bytes, self.rx_by_channel = 0, {}
         self.error = None
