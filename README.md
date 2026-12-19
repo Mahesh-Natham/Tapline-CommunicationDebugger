@@ -4,7 +4,7 @@
 
 | Link | Hardware you need | Listen | Send |
 |---|---|---|---|
-| **UART (TTL)** | USB-to-TTL adapter (CP2102, CH340, FT232…) | ✅ | ✅ |
+| **UART (TTL)** | One or two voltage-compatible USB-UART adapters | ✅ both directions in UART Tap | Separate active-test mode |
 | **RS-232** | USB-to-RS232 adapter | ✅ | ✅ |
 | **RS-485 / Modbus RTU** | USB-to-RS485 adapter | ✅ master/slave labelled, Modbus decoded | ✅ request builder, waits for reply |
 | **I²C, SPI, UART with exact timing** | Logic analyzer + [sigrok-cli](https://sigrok.org/wiki/Downloads) | ✅ | via Pico bridge |
@@ -53,27 +53,19 @@ Your work is saved in `~/Tapline/<project>/`: `protocol.json` holds what you've 
 
 ---
 
-## Wiring
+## Debug a controller and display together
 
-> ⚠️ **Check the voltage first.** Most boards use **3.3 V** or **5 V** logic. Set your adapter's jumper to match. **Never** connect an RS-232 port (±12 V, usually a DB9 connector) straight to a TTL adapter.
+1. Confirm the connector is **logic-level UART** and verify the pinout, signal voltage, adapter RX tolerance and reference ground. A supply jumper does not necessarily change the RX input rating. For an unknown, floating, mains-referenced or high-energy system, do not connect PC-grounded probes; use appropriate isolated instrumentation and an approved measurement setup instead. Do not use these TTL adapters for RS-232 or RS-485.
+2. With the equipment safely powered down for wiring, keep the existing TX/RX connection in place. Tap **controller TX with Adapter A RX** and **display TX with Adapter B RX**, then connect both adapter grounds to the verified shared signal reference. Leave both adapters' **TX, VCC, RTS and DTR** disconnected. Connect the adapters to your PC.
+3. In Tapline choose **UART tap · two adapters**. Set the two COM ports by the transmit wire each adapter is listening to. Choose the UART format and start capture. The two byte counters show whether each line has delivered data. Select a direction to focus the traffic list.
+4. Press a button on the display and mark the moment with **Space** in Tapline. In **Events → Inspect traffic**, see the frames near the mark in two lanes. Select a row for its hex data, fields and comparisons. A nearby frame is not necessarily a reply; compare repeated actions with an idle capture.
+5. Reopen the session or export the raw log for comparison. If the frame boundaries are wrong, test a framing rule against the raw bytes; silence-gap grouping based on USB arrivals is only a guess.
 
-### To listen (Sniff mode)
+USB-UART adapters timestamp host receipt, not the edge on the wire. USB buffering can shift or reorder close events across ports. For precise relative timing, use two compatible inputs of one logic analyzer, one on each TX line, with a shared sample clock. The logic analyzer view is for decoded captures, not a voltage or signal integrity measurement.
 
-```
- Controller board              Display
-   TX ─────────────┬──────────► RX
-   RX ◄────────────┼─────────── TX        (optional)
-   GND ────────────┼──────┬──── GND
-                   │      │
-                   ▼      │
-            USB-TTL RX    │
-            USB-TTL GND ──┘
-            USB-TTL TX   ✗ leave unconnected
-```
+### To listen with one adapter
 
-The adapter only **listens**: connect its **RX** to the controller's TX wire and **GND to GND**. Leave the adapter's TX unconnected.
-
-To hear the display's replies too, add a **second adapter** whose RX goes to the display's TX, then click **+ 2nd adapter** in Tapline.
+Select the COM port directly. Tap only the line you intend to see: adapter RX connects to the transmitting device's TX on a compatible, verified logic-level link. The second-direction controls live in **UART tap** for the dedicated read-only workflow.
 
 ### To send (Send mode)
 

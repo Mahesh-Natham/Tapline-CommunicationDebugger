@@ -1,4 +1,5 @@
 """Drive the real UI in a browser against the simulator (no hardware)."""
+import os
 import socket
 import threading
 import time
@@ -33,9 +34,9 @@ def server(tmp_path_factory):
 def page(server):
     with playwright.sync_playwright() as p:
         import glob
-        exe = (glob.glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome") or [None])[0]
+        exe = os.environ.get("TAPLINE_CHROMIUM") or (glob.glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome") or [None])[0]
         try:
-            b = p.chromium.launch()
+            b = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
         except Exception:
             b = p.chromium.launch(executable_path=exe, args=["--no-sandbox"])
         pg = b.new_page(viewport={"width": 1400, "height": 900})
@@ -48,7 +49,7 @@ def page(server):
         b.close()
 
 
-def test_ui_flow(page, server):
+def test_ui_flow(page, server, tmp_path):
     pg, errors = page
     # tour appears on first visit; skip it
     pg.wait_for_selector("#tour:not(.hidden)")
@@ -116,9 +117,9 @@ def test_ui_flow(page, server):
     pg.wait_for_selector("#verdictBox:not(.hidden)")
     pg.click('#verdictBox [data-ok="1"]')
     pg.wait_for_selector(".chan.sent")
-    pg.screenshot(path=str(__import__("pathlib").Path(__file__).parent.parent / ".superpowers" / "ui-desktop.png"))
+    pg.screenshot(path=str(tmp_path / "ui-desktop.png"))
     pg.set_viewport_size({"width": 390, "height": 844})
-    pg.screenshot(path=str(__import__("pathlib").Path(__file__).parent.parent / ".superpowers" / "ui-phone.png"), full_page=True)
+    pg.screenshot(path=str(tmp_path / "ui-phone.png"), full_page=True)
     assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
     pg.click("#startBtn")
     assert not errors, errors
@@ -262,3 +263,58 @@ def test_logic_analyzer_and_can_demos_and_guides(page):
     pg.set_viewport_size({"width": 390, "height": 844})
     assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
     assert not errors, errors
+
+
+def test_uart_tap_activity_from_two_virtual_ports(page, tmp_path):
+    pg, errors = page
+    pty = pytest.importorskip("pty")
+    m1, s1 = pty.openpty()
+    m2, s2 = pty.openpty()
+    a, b = os.ttyname(s1), os.ttyname(s2)
+    pg.route("**/api/ports", lambda r: r.fulfill(json={"ports": [{"device": a}, {"device": b}]}))
+    try:
+        _fresh(pg)
+        if pg.locator("#startBtn").evaluate("(e) => e.classList.contains('running')"):
+            pg.click("#startBtn")
+            pg.wait_for_selector("#startBtn:not(.running)")
+        pg.select_option("#frameKind", "fixed")
+        pg.fill('#frameParams [data-k="length"]', "4")
+        pg.click("#applyFraming")
+        pg.select_option("#source", "uart-tap")
+        pg.click("#refreshPorts")
+        pg.select_option("#tapController", a)
+        pg.select_option("#tapDisplay", b)
+        assert pg.is_disabled('#modeSeg [data-mode="send"]')
+        pg.click("#startBtn")
+        pg.wait_for_selector("#startBtn.running")
+        pg.click("#markBtn")
+        pg.fill("#markerLabel", "Pressed UP")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector("#tab-events:not(.hidden)")
+        os.write(m2, bytes.fromhex("65 01 02 03"))
+        os.write(m1, bytes.fromhex("5A A5 01 42"))
+        pg.wait_for_selector(".frow .chan.d2c")
+        pg.wait_for_selector(".frow .chan.c2d")
+        pg.wait_for_function("document.querySelector('#countController').textContent === '4 B' && document.querySelector('#countDisplay').textContent === '4 B'")
+        pg.select_option("#direction", "disp→ctrl")
+        assert pg.locator(".frow").count() == 1
+        assert "Display → Controller" in pg.inner_text(".frow")
+        pg.select_option("#direction", "")
+        for width in (1440, 820, 390):
+            pg.set_viewport_size({"width": width, "height": 900})
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            pg.screenshot(path=str(tmp_path / f"uart-tap-{width}.png"), full_page=True, animations="disabled")
+        pg.set_viewport_size({"width": 1440, "height": 900})
+        pg.click("#markerList [data-near]")
+        pg.wait_for_selector(".event-lanes")
+        pg.screenshot(path=str(tmp_path / "uart-tap-event.png"), animations="disabled")
+        assert pg.locator(".event-frame").count() == 2
+        assert "host receipt" in pg.inner_text("#modalCard")
+        pg.locator(".event-frame").first.click()
+        pg.wait_for_selector("#inspect:not(.hidden)")
+        pg.click("#startBtn")
+        pg.wait_for_selector("#startBtn:not(.running)")
+        assert not errors, errors
+    finally:
+        for fd in (m1, s1, m2, s2):
+            os.close(fd)

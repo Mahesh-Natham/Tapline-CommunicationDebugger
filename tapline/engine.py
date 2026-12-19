@@ -56,6 +56,7 @@ class Engine:
         self.source_kind = ""
         self.chunks: list[Chunk] = []
         self.rx_bytes = 0
+        self.rx_by_channel: dict[str, int] = {}
         self.frames: list[Frame] = []
         self.markers: list[Marker] = []
         self.error: str | None = None
@@ -90,7 +91,8 @@ class Engine:
             "chunks": len(self.chunks), "bytes": self.rx_bytes, "markers": len(self.markers), "error": self.error,
             "project": self.project.name if self.project else None, "session": self.session_name,
             "repeating": bool(self._repeat and not self._repeat.done()),
-            "link": self.link,
+            "link": self.link, "passive_tap": self.source_kind == "uart-tap",
+            "rx_by_channel": dict(self.rx_by_channel),
             "pico": self.pico.port if self.pico else None,
         }
 
@@ -101,6 +103,13 @@ class Engine:
     # -- capture --------------------------------------------------------------
     async def start(self, kind: str, cfg: SerialConfig | None = None, cfg2: SerialConfig | None = None,
                     speed: float = 1.0, link: str = "ttl", opts: dict | None = None) -> None:
+        if kind == "uart-tap":
+            if link != "ttl":
+                raise EngineError("UART tap is for compatible logic-level UART only, not RS-232 or RS-485")
+            if not cfg or not cfg.port or not cfg2 or not cfg2.port:
+                raise EngineError("Select an adapter for each transmit line")
+            if cfg.port.casefold() == cfg2.port.casefold():
+                raise EngineError("Controller TX and display TX need two different adapters")
         await self.stop()
         if link not in ("ttl", "rs232", "rs485"):
             raise EngineError("Link must be ttl, rs232 or rs485")
@@ -123,6 +132,12 @@ class Engine:
             auto_rule = NativeRule()
         elif kind in ("sigrok", "sim-la"):
             sources, label, auto_rule = self._sigrok_sources(kind, opts or {})
+        elif kind == "uart-tap":
+            sources = [SerialSource(cfg, CTRL_TO_DISP, receive_only=True),
+                       SerialSource(cfg2, DISP_TO_CTRL, receive_only=True)]
+            label = f"UART tap · {cfg.port} / {cfg2.port}"
+            if isinstance(self.rule, (NativeRule, ModbusRule)):
+                auto_rule = GapRule(5)
         elif kind == "serial":
             if not cfg or not cfg.port:
                 raise EngineError("Choose a serial port first")
@@ -145,6 +160,8 @@ class Engine:
                 await s.stop()
             raise EngineError(str(e)) from e
         self.sources, self.source_label, self.source_kind = sources, label, kind
+        if kind == "uart-tap":
+            self.mode = "sniff"
         self.link = link
         self._roles = RoleTracker()
         if auto_rule is not None and auto_rule != self.rule:
@@ -153,6 +170,7 @@ class Engine:
             self.save_protocol()
         self.chunks, self.frames, self.markers = [], [], []
         self.rx_bytes = 0
+        self.rx_by_channel = {}
         self.invalidate_types()
         self.error = None
         self._framer = StreamFramer(self.rule)
@@ -160,6 +178,10 @@ class Engine:
             meta = {"source": kind, "label": label, "rule": rule_to_json(self.rule), "link": link}
             if cfg:
                 meta["config"] = cfg.to_json()
+            if cfg2:
+                meta["config2"] = cfg2.to_json()
+            if kind == "uart-tap":
+                meta["timestamp_basis"] = "host_receive"
             self._writer = self.project.new_session(meta)
             self.session_name = self._writer.name
         for i, s in enumerate(sources):
@@ -243,6 +265,7 @@ class Engine:
     def _ingest(self, c: Chunk):
         self.chunks.append(c)
         self.rx_bytes += len(c.data)
+        self.rx_by_channel[c.channel] = self.rx_by_channel.get(c.channel, 0) + len(c.data)
         if self._writer:
             self._writer.write_chunk(c)
         for f in self._framer.feed(c):
@@ -258,6 +281,14 @@ class Engine:
         self.stop_repeat()
         for s in self.sources:
             await s.stop()
+        # Drain both serial queues through their EOF sentinel before flushing frames.
+        # Other source types may keep a pump waiting, so keep this bounded.
+        if self.source_kind == "uart-tap":
+            pumps = [t for t in self._tasks if t.get_name().startswith("pump")]
+            if pumps:
+                _, pending = await asyncio.wait(pumps, timeout=0.5)
+                if pending:
+                    self.error = "UART tap stopped before all pending reads could be drained."
         for t in self._tasks:
             if not t.done():
                 t.cancel()
@@ -312,6 +343,8 @@ class Engine:
     def set_mode(self, mode: str) -> None:
         if mode not in ("sniff", "send"):
             raise EngineError("Mode must be sniff or send")
+        if mode == "send" and self.source_kind == "uart-tap":
+            raise SendNotAllowed("UART tap is receive-only. Start a different source for active testing.")
         if mode == "sniff":
             self.stop_repeat()
             for s in self.sources:
@@ -451,6 +484,14 @@ class Engine:
         chunks, markers, meta = self.project.load_session(name)
         self.chunks, self.markers = chunks, markers
         self.link = meta.get("link", "ttl")
+        self.source_kind = meta.get("source", "")
+        if self.source_kind == "uart-tap":
+            self.mode = "sniff"
+        self.error = None
+        self.rx_by_channel = {}
+        for c in chunks:
+            self.rx_by_channel[c.channel] = self.rx_by_channel.get(c.channel, 0) + len(c.data)
+        self.rx_bytes = sum(self.rx_by_channel.values())
         self.session_name = name
         self.source_label = f"Saved session {name}"
         self.set_rule(self.rule)
@@ -528,7 +569,9 @@ class Engine:
         self.chunks, self.frames, self.markers = [], [], []
         self.invalidate_types()
         self.session_name = None
-        self.source_label = ""
+        self.source_label = self.source_kind = ""
+        self.mode = "sniff"
+        self.rx_bytes, self.rx_by_channel = 0, {}
         self.error = None
         self._framer = StreamFramer(self.rule)
         self._emit({"type": "reframed", "count": 0, "rule": rule_to_json(self.rule)})

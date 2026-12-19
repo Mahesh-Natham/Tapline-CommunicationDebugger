@@ -52,7 +52,7 @@ function chanClass(c) {
 function chanLabel(c) {
   if (c === "sent") return "you sent";
   if (c.startsWith("sent ")) return "you → " + c.slice(5);
-  return c.replace("ctrl→disp", "ctrl → disp").replace("disp→ctrl", "disp → ctrl").replace("master→slave", "master → slave").replace("slave→master", "slave → master");
+  return c.replace("ctrl→disp", "Controller → Display").replace("disp→ctrl", "Display → Controller").replace("master→slave", "master → slave").replace("slave→master", "slave → master");
 }
 function byteInfo(b, idx, bytes) {
   const ch = b >= 32 && b < 127 ? `'${String.fromCharCode(b)}'` : "·";
@@ -81,7 +81,8 @@ async function loadPorts() {
   S.ports = r.ports;
   const prev = $("#source").value || store("tl.source") || "simulator";
   const ports = r.ports.map(p => [p.device, portLabel(p)]);
-  $("#source").innerHTML = optgroup("Try without hardware", DEMOS) +
+  $("#source").innerHTML = optgroup("Display diagnostics", [["uart-tap", "UART tap · two adapters"]]) +
+    optgroup("Try without hardware", DEMOS) +
     optgroup("Serial ports (USB-TTL, RS-232, RS-485)", ports.length ? ports : [["", "No serial ports found — plug in an adapter, press ↻"]]) +
     optgroup("Logic analyzer", [["la-device", "Capture from a logic analyzer (sigrok)"], ["la-file", "Open a capture file (.sr)"]]) +
     optgroup("CAN bus", [["can", "CAN adapter"]]);
@@ -89,7 +90,12 @@ async function loadPorts() {
   const values = $$("#source option").map(o => o.value);
   $("#source").value = values.includes(prev) && prev ? prev : "simulator";
   const portItems = r.ports.map(p => [p.device, p.device]);
-  fillSelect($("#source2"), [["", "— none —"]].concat(portItems));
+  fillSelect($("#source2"), [["", "— none —"]].concat(portItems), $("#source2").value);
+  for (const id of ["tapController", "tapDisplay"]) {
+    const select = $("#" + id);
+    fillSelect(select, [["", "Select COM port"]].concat(ports), select.value || store("tl." + id) || "");
+    select.onchange = () => store("tl." + id, select.value);
+  }
   fillSelect($("#picoPort"), portItems.length ? portItems : [["", "No serial ports"]], store("tl.picoPort") || undefined);
   onSourceChange();
 }
@@ -107,6 +113,7 @@ function portLabel(p) {
   return tag && tag !== dev ? `${dev} · ${tag}` : dev;
 }
 function sourceKind(v) {
+  if (v === "uart-tap") return "tap";
   if (v === "la-device") return "ladev";
   if (v === "la-file") return "lafile";
   if (v === "can") return "can";
@@ -123,31 +130,34 @@ function onSourceChange() {
   if (kind === "can") loadCan();
   $("#hintbar").classList.remove("problem");
   $("#srcHint").innerHTML = sourceHint(v, kind);
+  $("#secondWrap").classList.toggle("other-source", kind !== "serial" || $("#link").value === "rs485");
+  updateTapControls();
 }
 function sourceHint(v, kind) {
-  if (kind === "demo") return "<b>Demo</b>: no settings needed, just press <b>▶ Start</b>. For your adapter, open <b>Source</b> and pick its <b>COM port</b>; Baud, Parity and Stop then appear here.";
+  if (kind === "tap") return "Passive TTL UART · one adapter per TX line. Leave adapter TX, power and handshake pins disconnected. <b>Check Wiring first.</b>";
+  if (kind === "demo") return "<b>Demo</b>: simulated traffic, no adapter needed. Select <b>UART tap</b> to capture both directions on real hardware.";
   if (kind === "serial" && !v) return "<b>No adapter found.</b> Plug in your USB-TTL, wait 3 s, press <b>↻</b>. Windows: check Device Manager → Ports (COM &amp; LPT); you may need the CH340 or CP210x driver.";
-  if (kind === "serial") return "Adapter selected: set <b>Baud / Data / Parity / Stop</b> above, or press <b>✨ Detect</b> while the board is running. Then <b>▶ Start</b>.";
-  if (kind === "ladev") return "Press <b>Scan</b> to find your logic analyzer, choose the protocol and pins, then <b>▶ Start</b>.";
-  if (kind === "lafile") return "Pick a saved <b>.sr</b> capture (or Import one), choose the protocol, then <b>▶ Start</b>.";
-  if (kind === "can") return "Choose interface, channel and bitrate (cars: usually 500k), then <b>▶ Start</b>.";
+  if (kind === "serial") return "Adapter selected: set <b>Baud / Data / Parity / Stop</b> above, or press <b>✨ Detect</b> while the board is running. Then <b>Start capture</b>.";
+  if (kind === "ladev") return "Press <b>Scan</b> to find your logic analyzer, choose the protocol and pins, then <b>Start capture</b>.";
+  if (kind === "lafile") return "Pick a saved <b>.sr</b> capture (or Import one), choose the protocol, then <b>Start capture</b>.";
+  if (kind === "can") return "Choose interface, channel and bitrate (cars: usually 500k), then <b>Start capture</b>.";
   return "";
 }
 function guide(tab = "demo") {
   const demo = `<ol>
-    <li><b>Source</b> → <b>UART display (demo)</b> → <b>▶ Start</b>. A fake controller starts talking to a fake display.</li>
+    <li><b>Source</b> → <b>UART display (demo)</b> → <b>Start capture</b>. A fake controller starts talking to a fake display.</li>
     <li>Messages appear on the left. Click one to see its bytes.</li>
     <li>The demo sends a temperature around <b>25</b>. Press <kbd>Space</kbd> to mark the moment and type “shows 25”.</li>
     <li>Open <b>Find value</b>, type <code>25</code>, <b>Find</b>. Click the top match → <b>Name these bytes…</b> → call it <code>temperature</code>.</li>
     <li>Open <b>Byte map</b> (constant / changing bytes) and <b>Checksum</b> (works out how the last byte is computed).</li>
     <li>Switch top-right to <b>Send</b>. Pick a message → <b>Edit &amp; send</b>, change a byte, <b>Send</b>. Tapline fixes the checksum for you.</li>
-    <li>Try the other demos in <b>Source</b>: Modbus RS-485, logic analyzer (UART / I²C / SPI), CAN car. Press <b>■ Stop</b> before switching.</li></ol>`;
+    <li>Try the other demos in <b>Source</b>: Modbus RS-485, logic analyzer (UART / I²C / SPI), CAN car. Press <b>Stop capture</b> before switching.</li></ol>`;
   const hw = `<ol>
-    <li><b>Wire it (listen only):</b> adapter <b>GND → board GND</b>, adapter <b>RX → controller TX</b> (the wire going to the display). Leave adapter TX unconnected. Set the adapter's jumper to the board voltage (3.3 V or 5 V). <b>🔌 Wiring</b> shows the picture.</li>
+    <li><b>Wire it (listen only):</b> on a confirmed low-voltage, common-ground TTL UART, connect the voltage-compatible adapter’s RX to controller TX and its ground to the verified signal reference. Leave TX, VCC and handshake pins disconnected. <b>🔌 Wiring</b> shows the picture.</li>
     <li>Plug the adapter into USB and press <b>↻</b> next to Source.</li>
     <li><b>Source</b> → under <b>Serial ports</b> pick your adapter (e.g. <code>COM5 — USB-SERIAL CH340</code>). Now <b>Link, Baud, Data, Parity, Stop</b> appear.</li>
     <li>Power the board. Press <b>✨ Detect</b>: it only listens and suggests the best settings; click one. Or choose Baud / Parity yourself.</li>
-    <li><b>▶ Start</b> (stay in <b>Sniff</b> mode). Messages should repeat in a pattern. Random bytes / 00 / FF → wrong baud. Nothing → check GND and that RX is on the controller's TX.</li>
+    <li><b>Start capture</b> (stay in <b>Sniff</b> mode). Messages should repeat in a pattern. Random bytes / 00 / FF → wrong baud. Nothing → check GND and that RX is on the controller's TX.</li>
     <li>If messages are cut in odd places, press <b>Guess</b> next to <b>Framing</b>.</li>
     <li>Change something on the display, press <kbd>Space</kbd>, then use <b>Find value</b> as in the demo.</li>
     <li><b>To send:</b> switch to <b>Send</b> and follow the checklist (disconnect controller TX from the display, adapter TX → display RX). Edit a captured message, <b>Send</b>, then mark ✓ / ✗ by what the display did.</li></ol>
@@ -173,6 +183,7 @@ function setupSettings() {
   $("#source").onchange = onSourceChange;
   $("#refreshPorts").onclick = () => safe(async () => { await loadPorts(); toast("Port list refreshed"); });
   $("#secondBtn").onclick = () => $("#secondWrap").classList.toggle("hidden");
+  $("#link").onchange = onSourceChange;
 }
 function saveSettings() {
   ["baud", "bytesize", "parity", "stopbits", "baudCustom"].forEach(k => store("tl." + k, $("#" + k).value));
@@ -194,7 +205,7 @@ function showProblem(msg) {
   $("#hintbar").classList.add("problem");
 }
 async function toggleStart() {
-  if (S.status.running) { await safe(async () => applyStatus(await api("stop", {}))); return; }
+  if (S.status.running) { await safe(async () => { applyStatus(await api("stop", {})); await reloadFrames(); }); return; }
   const src = $("#source").value;
   $("#hintbar").classList.remove("problem");
   try { await startNow(src); } catch (e) { toast(e.message, "err"); showProblem(e.message); }
@@ -202,9 +213,11 @@ async function toggleStart() {
 async function startNow(src) {
   await (async () => {
     const body = startBody(src);
-    if (sourceKind(src) === "serial" && $("#source2").value && !$("#secondWrap").classList.contains("hidden")) body.config2 = currentConfig($("#source2").value);
+    if (sourceKind(src) === "serial" && $("#source2").value &&
+        !$("#secondWrap").matches(".hidden,.other-source")) body.config2 = currentConfig($("#source2").value);
     const st = await api("start", body);  // throws on failure: keep what's on screen
     S.frames = []; S.byId.clear(); S.markers = []; S.selected = null; S.windowEnd = null; S.oldestLoaded = null;
+    $("#direction").value = "";
     renderAll(); clearInspect();
     applyStatus(st);
     toast(sourceKind(src) === "demo" ? "Demo running — watch the messages arrive" : sourceKind(src).startsWith("la") ? "Logic analyzer: capturing and decoding…" : `Listening — ${st.source}`, "ok");
@@ -212,8 +225,22 @@ async function startNow(src) {
 }
 
 /* ---------------- status ---------------- */
+function updateTapControls() {
+  const locked = S.status.passive_tap || $("#source").value === "uart-tap";
+  const send = $("#modeSeg [data-mode=send]");
+  send.disabled = !!locked;
+  send.title = locked ? "Receive-only. Start a different source for active tests." : "Send your own messages";
+  $("#tapLock").classList.toggle("hidden", !locked);
+  $("#editSend").disabled = !!locked;
+}
 function applyStatus(st) {
   S.status = st;
+  updateTapControls();
+  const counts = st.rx_by_channel || {};
+  const directional = st.passive_tap || "ctrl→disp" in counts || "disp→ctrl" in counts;
+  $("#lineStats").classList.toggle("hidden", !directional);
+  $("#countController").textContent = (counts["ctrl→disp"] || 0).toLocaleString() + " B";
+  $("#countDisplay").textContent = (counts["disp→ctrl"] || 0).toLocaleString() + " B";
   $("#modbusBox").classList.toggle("hidden", st.link !== "rs485");
   const can = st.source_kind === "can" || st.source_kind === "sim-can";
   $("#composeLabel").textContent = can ? "CAN message (ID#DATA, e.g. 300#01 or 18FF50E5#01A2)" : "Message (hex)";
@@ -222,9 +249,9 @@ function applyStatus(st) {
   $("#picoState").textContent = st.pico ? `connected on ${st.pico}` : "not connected";
   const b = $("#startBtn");
   b.classList.toggle("running", !!st.running);
-  b.textContent = st.running ? "■ Stop" : "▶ Start";
+  b.textContent = st.running ? "Stop capture" : "Start capture";
   document.body.classList.toggle("send-mode", st.mode === "send");
-  $$("#modeSeg button").forEach(x => x.classList.toggle("on", x.dataset.mode === st.mode));
+  $$("#modeSeg button").forEach(x => { x.classList.toggle("on", x.dataset.mode === st.mode); x.setAttribute("aria-pressed", String(x.dataset.mode === st.mode)); });
   const dot = `<span class="dot ${st.running ? "live" : ""}"></span>`;
   const what = st.running ? esc(st.source) : (st.source ? `Stopped · ${esc(st.source)}` : "Not capturing");
   $("#recPill").classList.toggle("hidden", !(st.running && st.session));
@@ -238,7 +265,7 @@ function applyStatus(st) {
   if (!$("#hintbar").classList.contains("problem")) $("#srcHint").innerHTML = noData
     ? "<span class='nodata'>No bytes received yet.</span> Check: adapter <b>GND → board GND</b>, adapter <b>RX → controller TX</b>, the controller is powered and sending, and no other program (HTerm, Arduino…) has the port open."
     : sourceHint($("#source").value, sourceKind($("#source").value));
-  $("#statusText").innerHTML = `${dot}${what}${bytesTxt} · ${st.frames} messages${st.markers ? ` · ${st.markers} markers` : ""}${st.repeating ? " · <b>repeating send</b>" : ""}${st.project ? ` · project <b>${esc(st.project)}</b>` : ""}`;
+  $("#statusText").innerHTML = `${dot}${what}${bytesTxt} · ${st.frames} messages${st.markers ? ` · ${st.markers} marker${st.markers === 1 ? "" : "s"}` : ""}${st.repeating ? " · <b>repeating send</b>" : ""}${st.project ? ` · project <b>${esc(st.project)}</b>` : ""}`;
   if (st.rule && !document.activeElement?.closest?.("#subbar")) showRule(st.rule);
 }
 
@@ -329,9 +356,11 @@ function markerRow(m, i) {
   return `<div class="mrow" data-marker="${i}"><span>★</span><span class="t">${fmtTime(m.t)}</span><span>${esc(m.label)}</span></div>`;
 }
 function passesFilter(f) {
+  const direction = $("#direction").value;
+  if (direction && f.channel !== direction) return false;
   const q = $("#filter").value.trim().toLowerCase();
   if (!q) return true;
-  return f.hex.toLowerCase().includes(q.replace(/0x/g, "")) || (f.type || "").toLowerCase().includes(q) || f.channel.toLowerCase().includes(q) || chanLabel(f.channel).includes(q);
+  return f.hex.toLowerCase().includes(q.replace(/0x/g, "")) || (f.type || "").toLowerCase().includes(q) || f.channel.toLowerCase().includes(q) || chanLabel(f.channel).toLowerCase().includes(q);
 }
 function viewRange(list) {
   let end = list.length;
@@ -587,6 +616,16 @@ async function diffPrev() {
 }
 
 /* ---------------- markers ---------------- */
+function eventTraffic(r) {
+  return `<div class="event-lanes">${(r.directions || []).map(lane => `<section class="event-lane">
+    <h4>${esc(chanLabel(lane.channel))} <span class="muted">${lane.count}</span></h4>
+    ${lane.frames.length ? lane.frames.map(f => `<button type="button" class="result event-frame" data-event-frame="${f.id}">
+      <span class="mono event-delta">${f.delta_ms >= 0 ? "+" : "−"}${Math.abs(f.delta_ms).toFixed(1)} ms</span>
+      <span class="mono event-hex">#${f.id} · ${esc(f.hex)}${f.length > 32 ? " …" : ""}</span>
+    </button>`).join("") : '<p class="muted small">No frames in this window.</p>'}
+    ${lane.count > lane.frames.length ? '<p class="muted small">Showing the 12 closest frames.</p>' : ""}
+  </section>`).join("")}</div>`;
+}
 function openMarker() {
   $("#markerPop").classList.remove("hidden");
   $("#markerPop").dataset.t = Date.now() / 1000;
@@ -598,22 +637,30 @@ async function addMarker(e) {
   const label = $("#markerLabel").value.trim() || "Something happened";
   const t = parseFloat($("#markerPop").dataset.t);
   $("#markerPop").classList.add("hidden");
-  await safe(() => api("markers", { label, t }));
+  await safe(async () => { await api("markers", { label, t }); switchTab("events"); });
 }
 function renderMarkers() {
   $("#markerList").innerHTML = S.markers.length ? S.markers.map((m, i) => `<div class="mitem"><span>★ <span class="mono small">${fmtTime(m.t)}</span> ${esc(m.label)}</span>
-    <span class="row-inline"><button class="ghost tiny" data-near="${i}">What changed?</button>${/\d/.test(m.label) ? `<button class="ghost tiny" data-findm="${i}">Find number</button>` : ""}</span></div>`).join("")
+    <span class="row-inline"><button class="ghost tiny" data-near="${i}">Inspect traffic</button>${/\d/.test(m.label) ? `<button class="ghost tiny" data-findm="${i}">Find number</button>` : ""}</span></div>`).join("")
     : `<p class="muted small">No markers yet.</p>`;
 }
 async function whatChanged(i) {
   await safe(async () => {
+    const m = S.markers[i]; if (!m) return;
     const r = await api(`markers/${i}/nearby`);
-    const m = S.markers[i];
-    openModal(`<h3>Around “${esc(m.label)}”</h3><p class="muted">Within 2 seconds of the marker.</p>
-      <h4>New kinds of message</h4>${r.new_types.length ? r.new_types.map(t => `<div class="mono">${esc(t)} …</div>`).join("") : `<p class="muted small">None</p>`}
-      <h4>Messages that changed</h4>${r.changed.length ? r.changed.slice(0, 50).map(id => { const f = S.byId.get(id); return f ? `<div class="result" data-go="${id}"><span class="mono small">#${id} ${esc(f.hex.slice(0, 60))}</span><span class="score">${fmtTime(f.t_start)}</span></div>` : ""; }).join("") : `<p class="muted small">None — the display may have changed by itself, or the data is in a message that repeats unchanged.</p>`}
+    if (m !== S.markers[i]) return;
+    openModal(`<h3>Around “${esc(m.label)}”</h3>
+      <p class="muted">Frames within ±${r.window_s} s of your mark. USB serial timestamps reflect host receipt; nearby traffic isn't proof of a reply.</p>
+      ${eventTraffic(r)}
+      <h4>New frame patterns</h4>${r.new_types.length ? r.new_types.map(t => `<div class="mono">${esc(t)} …</div>`).join("") : `<p class="muted small">None</p>`}
+      <h4>Messages that changed</h4>${r.changed.length ? r.changed.slice(0, 50).map(id => { const f = S.byId.get(id); return f ? `<div class="result" data-go="${id}"><span class="mono small">#${id} ${esc(f.hex.slice(0, 60))}</span><span class="score">${fmtTime(f.t_start)}</span></div>` : ""; }).join("") : `<p class="muted small">No payload differences found by the prefix-and-length comparison.</p>`}
       <div class="actions"><button class="ghost" data-close>Close</button></div>`);
     $$("#modalCard [data-go]").forEach(el => el.onclick = () => { closeModal(); selectFrame(+el.dataset.go, true); });
+    $$("#modalCard [data-event-frame]").forEach(el => el.onclick = () => safe(async () => {
+      const id = +el.dataset.eventFrame;
+      if (!S.byId.has(id)) S.byId.set(id, await api(`frames/${id}`));
+      closeModal(); selectFrame(id, true);
+    }));
   });
 }
 
@@ -717,6 +764,9 @@ async function loadSession() {
 
 /* ---------------- composer + send ---------------- */
 async function setMode(mode) {
+  if (mode === "send" && (S.status.passive_tap || $("#source").value === "uart-tap")) {
+    toast("UART tap is receive-only", "err"); return;
+  }
   if (mode === "send" && !store("tl.sendChecked")) { sendChecklist(); return; }
   await safe(async () => {
     applyStatus(await api("mode", { mode }));
@@ -794,6 +844,7 @@ async function verdict(ok) {
 async function replaySelected() {
   if (S.selected === null) { toast("Select a message to start replaying from"); return; }
   const idx = S.frames.findIndex(f => f.id === S.selected);
+  if (idx < 0) { toast("Load this frame in the traffic list before replaying", "err"); return; }
   const ch = S.frames[idx].channel;
   const ids = S.frames.slice(idx).filter(f => f.channel === ch).slice(0, 200).map(f => f.id);
   await safe(async () => { const r = await api("replay", { frame_ids: ids, keep_timing: true }); toast(`Replaying ${r.count} messages with original timing`, "ok"); });
@@ -821,7 +872,7 @@ function switchTab(name) {
   $$(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   $$(".tab-body").forEach(b => b.classList.toggle("hidden", b.id !== "tab-" + name));
   if (name === "protocol" || name === "map") safe(renderProtocol);
-  if (name === "find") renderMarkers();
+  if (name === "events") renderMarkers();
 }
 function openModal(html) { $("#modalCard").innerHTML = html; $("#modal").classList.remove("hidden"); }
 function closeModal() { $("#modal").classList.add("hidden"); }
@@ -918,7 +969,11 @@ function stopPolling() {
 
 /* ---------------- wire up ---------------- */
 function bind() {
-  $("#startBtn").onclick = toggleStart;
+  $("#startBtn").onclick = async () => {
+    const btn = $("#startBtn"); if (btn.disabled) return;
+    btn.disabled = true;
+    try { await toggleStart(); } finally { btn.disabled = false; }
+  };
   $("#detectBtn").onclick = detect;
   $$("#modeSeg button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
   $("#frameKind").onchange = () => renderFrameParams(S.status.rule);
@@ -965,7 +1020,7 @@ function bind() {
   $("#markerList").addEventListener("click", e => {
     const n = e.target.closest("[data-near]"); if (n) whatChanged(+n.dataset.near);
     const fm = e.target.closest("[data-findm]");
-    if (fm) { const m = S.markers[+fm.dataset.findm]; $("#findQ").value = (m.label.match(/-?\d+(?:[.,]\d+)?/) || [""])[0]; findValue(); }
+    if (fm) { const m = S.markers[+fm.dataset.findm]; $("#findQ").value = (m.label.match(/-?\d+(?:[.,]\d+)?/) || [""])[0]; switchTab("find"); findValue(); }
   });
   $("#mapForm").onsubmit = showMap;
   $("#findCs").onclick = findChecksum;
@@ -976,9 +1031,10 @@ function bind() {
   $("#repeatBtn").onclick = () => doSend(true);
   $("#stopSend").onclick = () => safe(async () => { applyStatus(await api("send/stop", {})); toast("Stopped sending"); });
   $("#replaySel").onclick = replaySelected;
+  $("#direction").onchange = renderAll;
   $("#wiringBtn").onclick = () => wiringGuide();
   $("#guideBtn").onclick = () => guide();
-  $("#hintGuide").onclick = () => guide(sourceKind($("#source").value) === "serial" ? "hw" : "demo");
+  $("#hintGuide").onclick = () => $("#source").value === "uart-tap" ? wiringGuide("tap") : guide(sourceKind($("#source").value) === "serial" ? "hw" : "demo");
   $("#laScan").onclick = laScan;
   $("#laProto").onchange = renderLaPins;
   $("#laFile").onchange = renderLaPins;
@@ -1008,6 +1064,12 @@ function bind() {
 
 /* ---------------- start body per source ---------------- */
 function startBody(src) {
+  if (src === "uart-tap") {
+    const a = $("#tapController").value, b = $("#tapDisplay").value;
+    if (!a || !b) throw new Error("Select the controller and display COM ports");
+    if (a.toLowerCase() === b.toLowerCase()) throw new Error("Choose different COM ports for the two TX lines");
+    return { source: src, config: currentConfig(a), config2: currentConfig(b), link: "ttl" };
+  }
   if (src === "simulator" || src === "sim-modbus" || src === "sim-can") return { source: src };
   if (src.startsWith("sim-la:")) return { source: "sim-la", opts: { protocol: src.split(":")[1] } };
   if (src === "la-device" || src === "la-file") {
@@ -1166,7 +1228,16 @@ function showReplies(replies) {
 
 /* ---------------- wiring guides ---------------- */
 const GUIDES = {
-  ttl: ["TTL UART (USB-to-TTL adapter)", `<div class="warn">Set the adapter's jumper to the board's voltage (3.3 V or 5 V).</div>
+  tap: ["Two-way UART tap (receive-only)", `<div class="warn">For a confirmed low-voltage, common-ground logic-level UART only. Verify both RX ratings and the ground reference first. Do not connect these adapters to RS-232, RS-485, floating/high-energy or mains-referenced circuits. Use appropriately isolated instrumentation where required.</div>
+  <p>With the equipment safely powered down for wiring, keep the original controller and display connected. Use two voltage-compatible USB-UART adapters as listeners only.</p>
+  <pre>Controller TX ──┬──► Display RX
+               └──► Adapter A RX
+Display TX ─────┬──► Controller RX
+                └──► Adapter B RX
+Verified signal reference ──► both adapter GNDs</pre>
+  <p>Leave both adapter TX, VCC, DTR and RTS pins disconnected. A jumper may change only the power output, not the RX input rating. Use the actual baud rate, data bits, parity and stop bits.</p>
+  <p>Mark a display action, then open its event window to inspect both streams. For exact wire timing, use a two-channel logic analyzer with a common sample clock and suitable inputs.</p>`],
+  ttl: ["TTL UART (USB-to-TTL adapter)", `<div class="warn">Verify the UART signal voltage, adapter input rating and safe common reference first. Do not assume a supply jumper changes the RX rating.</div>
 <b>Listen</b> (Sniff mode):<pre>Controller TX ──┬──────► Display RX
                 └──────► Adapter RX
 Controller GND ────────► Adapter GND
@@ -1210,7 +1281,7 @@ GND:  pin 3 (or any GND) ──► target GND</pre>
 function wiringGuide(key) {
   const src = $("#source").value, kind = sourceKind(src);
   key = key || (kind === "can" || src === "sim-can" ? "can" : kind.startsWith("la") || src.startsWith("sim-la") ? "la" :
-    src === "sim-modbus" ? "rs485" : kind === "serial" ? $("#link").value : "ttl");
+    kind === "tap" ? "tap" : src === "sim-modbus" ? "rs485" : kind === "serial" ? $("#link").value : "ttl");
   const [title, html] = GUIDES[key];
   openModal(`<div class="guide"><h3>${title}</h3>${html}</div>
     <div class="actions wrap">${Object.keys(GUIDES).map(k => `<button class="ghost tiny" data-g="${k}">${GUIDES[k][0].split(" (")[0]}</button>`).join("")}<button class="primary" data-close>Got it</button></div>`);
