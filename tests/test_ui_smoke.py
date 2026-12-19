@@ -290,7 +290,7 @@ def test_uart_tap_activity_from_two_virtual_ports(page, tmp_path):
         pg.click("#markBtn")
         pg.fill("#markerLabel", "Pressed UP")
         pg.keyboard.press("Enter")
-        pg.wait_for_selector("#tab-events:not(.hidden)")
+        pg.wait_for_function("document.querySelector('#eventSelect').selectedIndex > 0")
         os.write(m2, bytes.fromhex("65 01 02 03"))
         os.write(m1, bytes.fromhex("5A A5 01 42"))
         pg.wait_for_selector(".frow .chan.d2c")
@@ -300,20 +300,37 @@ def test_uart_tap_activity_from_two_virtual_ports(page, tmp_path):
         assert pg.locator(".frow").count() == 1
         assert "Display → Controller" in pg.inner_text(".frow")
         pg.select_option("#direction", "")
+        pg.wait_for_selector("#displayTrack [data-event-frame]")
+        pg.wait_for_selector("#controllerTrack [data-event-frame]")
+        assert pg.locator("#eventPackets [data-event-frame]").count() == 2
+        assert "Host receive times" in pg.inner_text("#eventScope")
+        assert pg.locator("#modal").is_hidden()
+        pg.locator("#displayTrack [data-event-frame]").first.press("Enter")
+        pg.wait_for_selector("#inspect:not(.hidden)")
+        assert "Display → Controller" in pg.inner_text("#inspMeta")
+        assert pg.locator("#cells .cell .v").all_text_contents() == ["65", "01", "02", "03"]
+        pg.select_option("#eventWindow", "5")
+        pg.wait_for_function("document.querySelector('#axisAfter').textContent === '+5 s'")
+        pg.wait_for_selector("#controllerTrack [data-event-frame]")
+        pg.locator("#controllerTrack [data-event-frame]").first.click()
+        pg.wait_for_function("document.querySelector('#inspMeta').textContent.includes('Controller → Display')")
+        assert pg.locator("#cells .cell .v").all_text_contents() == ["5A", "A5", "01", "42"]
+        pg.wait_for_selector("#toasts .toast", state="hidden")
         for width in (1440, 820, 390):
             pg.set_viewport_size({"width": width, "height": 900})
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
-            pg.screenshot(path=str(tmp_path / f"uart-tap-{width}.png"), full_page=True, animations="disabled")
+            pg.screenshot(path=str(tmp_path / f"uart-trace-{width}.png"), full_page=True, animations="disabled")
         pg.set_viewport_size({"width": 1440, "height": 900})
-        pg.click("#markerList [data-near]")
-        pg.wait_for_selector(".event-lanes")
-        pg.screenshot(path=str(tmp_path / "uart-tap-event.png"), animations="disabled")
-        assert pg.locator(".event-frame").count() == 2
-        assert "host receipt" in pg.inner_text("#modalCard")
-        pg.locator(".event-frame").first.click()
-        pg.wait_for_selector("#inspect:not(.hidden)")
+        saved = pg.evaluate("S.status.session")
         pg.click("#startBtn")
         pg.wait_for_selector("#startBtn:not(.running)")
+        pg.click('.tabs [data-tab="protocol"]')
+        pg.select_option("#sessionSel", saved)
+        pg.click("#sessionLoad")
+        pg.wait_for_function("document.querySelector('#eventSelect').options.length === 2")
+        pg.select_option("#eventSelect", "0")
+        pg.wait_for_selector("#displayTrack [data-event-frame]")
+        pg.wait_for_selector("#controllerTrack [data-event-frame]")
         assert not errors, errors
     finally:
         for fd in (m1, s1, m2, s2):

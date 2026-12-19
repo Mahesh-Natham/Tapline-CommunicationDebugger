@@ -218,6 +218,7 @@ async function startNow(src) {
     const st = await api("start", body);  // throws on failure: keep what's on screen
     S.frames = []; S.byId.clear(); S.markers = []; S.selected = null; S.windowEnd = null; S.oldestLoaded = null;
     $("#direction").value = "";
+    resetTrace(); renderMarkers();
     renderAll(); clearInspect();
     applyStatus(st);
     toast(sourceKind(src) === "demo" ? "Demo running — watch the messages arrive" : sourceKind(src).startsWith("la") ? "Logic analyzer: capturing and decoding…" : `Listening — ${st.source}`, "ok");
@@ -412,6 +413,7 @@ async function reloadFrames() {
   const m = await api("markers");
   S.markers = m.markers;
   renderAll(); renderMarkers();
+  if (traceIndex !== null && S.markers[traceIndex]) whatChanged(traceIndex);
   if (S.selected !== null && S.byId.has(S.selected)) inspect(S.selected); else clearInspect();
 }
 async function loadOlder() {
@@ -433,6 +435,7 @@ async function loadOlder() {
 }
 function selectFrame(id, scroll) {
   S.selected = id;
+  $$("#eventScope [data-event-frame]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.eventFrame === id)));
   $$(".frow.sel").forEach(r => r.classList.remove("sel"));
   const row = $(`.frow[data-id="${id}"]`);
   if (row) { row.classList.add("sel"); if (scroll) row.scrollIntoView({ block: "center", behavior: "smooth" }); }
@@ -616,15 +619,115 @@ async function diffPrev() {
 }
 
 /* ---------------- markers ---------------- */
-function eventTraffic(r) {
-  return `<div class="event-lanes">${(r.directions || []).map(lane => `<section class="event-lane">
-    <h4>${esc(chanLabel(lane.channel))} <span class="muted">${lane.count}</span></h4>
-    ${lane.frames.length ? lane.frames.map(f => `<button type="button" class="result event-frame" data-event-frame="${f.id}">
-      <span class="mono event-delta">${f.delta_ms >= 0 ? "+" : "−"}${Math.abs(f.delta_ms).toFixed(1)} ms</span>
-      <span class="mono event-hex">#${f.id} · ${esc(f.hex)}${f.length > 32 ? " …" : ""}</span>
-    </button>`).join("") : '<p class="muted small">No frames in this window.</p>'}
-    ${lane.count > lane.frames.length ? '<p class="muted small">Showing the 12 closest frames.</p>' : ""}
-  </section>`).join("")}</div>`;
+const TRACE_CHANNELS = [
+  ["disp→ctrl", "#displayTrack", "#displayFrames", "display"],
+  ["ctrl→disp", "#controllerTrack", "#controllerFrames", "controller"]
+];
+let traceIndex = null, traceRequest = 0, traceTimer = null, traceSignature = "";
+function markDelta(ms) {
+  return ms === 0 ? "0 ms" : `${ms > 0 ? "+" : "−"}${Math.abs(ms).toFixed(1)} ms`;
+}
+function traceWindow() { return Number($("#eventWindow").value); }
+function updateTraceAxis() {
+  const s = traceWindow(), scale = s < 1 ? `${s * 1000} ms` : `${s} s`;
+  $("#axisBefore").textContent = "−" + scale;
+  $("#axisAfter").textContent = "+" + scale;
+}
+function resetTrace() {
+  ++traceRequest;
+  traceIndex = null;
+  traceSignature = "";
+  clearTimeout(traceTimer);
+  traceTimer = null;
+  $("#eventSelect").value = "";
+  for (const [, track, count] of TRACE_CHANNELS) {
+    $(track).replaceChildren();
+    $(count).textContent = "—";
+  }
+  $("#eventPackets").replaceChildren();
+  $("#eventPackets").classList.add("hidden");
+  $("#eventChanges").classList.add("hidden");
+  $("#eventChangesBody").replaceChildren();
+  $("#eventStatus").textContent = "Mark an action to isolate nearby traffic.";
+}
+function renderMarkers() {
+  const sel = $("#eventSelect");
+  const opts = [["", S.markers.length ? "Choose a marked action" : "No actions marked"]];
+  S.markers.forEach((m, i) => opts.push([i, `${fmtTime(m.t)} · ${m.label}`]));
+  if (opts.length !== sel.options.length || opts.some(([v,l],i) => sel.options[i]?.value !== String(v) || sel.options[i]?.text !== l))
+    fillSelect(sel, opts);
+  sel.value = traceIndex === null ? "" : String(traceIndex);
+  $("#markerList").innerHTML = S.markers.length ? S.markers.map((m, i) => `<div class="mitem">
+    <span><span class="mono small">${fmtTime(m.t)}</span> ${esc(m.label)}</span>
+    <span class="row-inline"><button class="ghost tiny" data-near="${i}">Show in trace</button>${/\d/.test(m.label) ? `<button class="ghost tiny" data-findm="${i}">Find number</button>` : ""}</span>
+  </div>`).join("") : '<p class="muted small">No markers yet.</p>';
+}
+function renderTrace(data, m) {
+  const half = data.window_s * 1000, all = [];
+  const focused = document.activeElement?.closest?.("[data-event-frame]");
+  const focusedParent = focused?.parentElement?.id;
+  const focusedId = focused?.dataset.eventFrame;
+  let total = 0;
+  for (const [channel, track, count, className] of TRACE_CHANNELS) {
+    const lane = data.directions.find(d => d.channel === channel);
+    const frames = lane?.frames || [];
+    total += lane?.count || 0;
+    $(count).textContent = lane?.count ? `${lane.count} frame${lane.count === 1 ? "" : "s"}` : "No frames";
+    $(track).innerHTML = frames.map(f => {
+      all.push({...f, className, channel});
+      const pos = Math.max(0, Math.min(100, (f.delta_ms + half) / (half * 2) * 100));
+      return `<button type="button" class="trace-tick" style="--pos:${pos.toFixed(2)}%" data-event-frame="${f.id}" aria-pressed="${S.selected === f.id}" title="#${f.id} · ${markDelta(f.delta_ms)} · ${esc(f.hex)}"><span class="sr-only">${esc(chanLabel(channel))} frame ${f.id}, ${markDelta(f.delta_ms)}</span></button>`;
+    }).join("");
+  }
+  all.sort((x,y) => x.delta_ms-y.delta_ms || x.id-y.id);
+  $("#eventPackets").innerHTML = all.map(f => `<button class="trace-packet ${f.className}" type="button" data-event-frame="${f.id}" aria-pressed="${S.selected === f.id}"
+    title="${esc(chanLabel(f.channel))} · ${esc(f.hex)}" aria-label="${esc(chanLabel(f.channel))} frame ${f.id}, ${markDelta(f.delta_ms)}"><span>#${f.id}</span> ${markDelta(f.delta_ms)}</button>`).join("");
+  $("#eventPackets").classList.toggle("hidden", !all.length);
+  const changed = data.changed.slice(0, 16);
+  const patterns = data.new_types.slice(0, 12);
+  $("#eventChangesBody").innerHTML = changed.map(id => `<button type="button" class="trace-packet" data-event-frame="${id}" aria-label="Inspect changed frame ${id}">#${id}</button>`).join("") +
+    patterns.map(pattern => `<code title="New prefix and length pattern">${esc(pattern)}</code>`).join("");
+  $("#eventChanges").classList.toggle("hidden", !changed.length && !patterns.length);
+  if (focusedParent && focusedId && /^\d+$/.test(focusedId)) {
+    document.getElementById(focusedParent)?.querySelector(`[data-event-frame="${focusedId}"]`)?.focus({preventScroll:true});
+  }
+  $("#eventStatus").textContent = total
+    ? `${total} frame${total === 1 ? "" : "s"} near “${m.label}”${total > all.length ? ` · showing ${all.length}` : ""}`
+    : "No two-way UART frames in this window.";
+}
+async function whatChanged(i, { live = false } = {}) {
+  const m = S.markers[i]; if (!m) return;
+  const s = traceWindow(), request = ++traceRequest;
+  if (!live) {
+    traceSignature = "";
+    for (const [, track, count] of TRACE_CHANNELS) { $(track).replaceChildren(); $(count).textContent = "—"; }
+    $("#eventPackets").classList.add("hidden");
+    $("#eventChanges").classList.add("hidden");
+    $("#eventStatus").textContent = "Reading frames…";
+  }
+  traceIndex = i;
+  $("#eventSelect").value = String(i);
+  updateTraceAxis();
+  try {
+    const data = await api(`markers/${i}/nearby?window=${s}`);
+    if (request !== traceRequest || S.markers[i]?.t !== m.t) return;
+    const signature = JSON.stringify([data.directions, data.new_types, data.changed]);
+    if (signature !== traceSignature) {
+      traceSignature = signature;
+      renderTrace(data, m);
+    }
+  } catch (err) {
+    if (request === traceRequest) $("#eventStatus").textContent = "Could not load event traffic: " + err.message;
+  }
+}
+function refreshTraceSoon() {
+  if (traceIndex === null || traceTimer || !S.status.running) return;
+  const mark = S.markers[traceIndex];
+  if (!mark || Date.now()/1000 - mark.t > traceWindow()+1) return;
+  traceTimer = setTimeout(() => {
+    traceTimer = null;
+    if (traceIndex !== null) whatChanged(traceIndex, {live: true});
+  }, 180);
 }
 function openMarker() {
   $("#markerPop").classList.remove("hidden");
@@ -634,33 +737,16 @@ function openMarker() {
 }
 async function addMarker(e) {
   e.preventDefault();
-  const label = $("#markerLabel").value.trim() || "Something happened";
+  const label = $("#markerLabel").value.trim() || "Display action";
   const t = parseFloat($("#markerPop").dataset.t);
   $("#markerPop").classList.add("hidden");
-  await safe(async () => { await api("markers", { label, t }); switchTab("events"); });
-}
-function renderMarkers() {
-  $("#markerList").innerHTML = S.markers.length ? S.markers.map((m, i) => `<div class="mitem"><span>★ <span class="mono small">${fmtTime(m.t)}</span> ${esc(m.label)}</span>
-    <span class="row-inline"><button class="ghost tiny" data-near="${i}">Inspect traffic</button>${/\d/.test(m.label) ? `<button class="ghost tiny" data-findm="${i}">Find number</button>` : ""}</span></div>`).join("")
-    : `<p class="muted small">No markers yet.</p>`;
-}
-async function whatChanged(i) {
   await safe(async () => {
-    const m = S.markers[i]; if (!m) return;
-    const r = await api(`markers/${i}/nearby`);
-    if (m !== S.markers[i]) return;
-    openModal(`<h3>Around “${esc(m.label)}”</h3>
-      <p class="muted">Frames within ±${r.window_s} s of your mark. USB serial timestamps reflect host receipt; nearby traffic isn't proof of a reply.</p>
-      ${eventTraffic(r)}
-      <h4>New frame patterns</h4>${r.new_types.length ? r.new_types.map(t => `<div class="mono">${esc(t)} …</div>`).join("") : `<p class="muted small">None</p>`}
-      <h4>Messages that changed</h4>${r.changed.length ? r.changed.slice(0, 50).map(id => { const f = S.byId.get(id); return f ? `<div class="result" data-go="${id}"><span class="mono small">#${id} ${esc(f.hex.slice(0, 60))}</span><span class="score">${fmtTime(f.t_start)}</span></div>` : ""; }).join("") : `<p class="muted small">No payload differences found by the prefix-and-length comparison.</p>`}
-      <div class="actions"><button class="ghost" data-close>Close</button></div>`);
-    $$("#modalCard [data-go]").forEach(el => el.onclick = () => { closeModal(); selectFrame(+el.dataset.go, true); });
-    $$("#modalCard [data-event-frame]").forEach(el => el.onclick = () => safe(async () => {
-      const id = +el.dataset.eventFrame;
-      if (!S.byId.has(id)) S.byId.set(id, await api(`frames/${id}`));
-      closeModal(); selectFrame(id, true);
-    }));
+    const r = await api("markers", { label, t });
+    S.markers[r.index] = r.marker;
+    renderAll();
+    renderMarkers();
+    await whatChanged(r.index);
+    $("#eventSelect").focus();
   });
 }
 
@@ -754,12 +840,12 @@ async function openProject() {
     const r = await api("projects/open", { name });
     S.protocol = r.protocol; $("#projectNew").value = "";
     toast(`Project “${name}” opened`, "ok");
-    await reloadFrames(); renderProtocol();
+    resetTrace(); await reloadFrames(); renderProtocol();
   });
 }
 async function loadSession() {
   const name = $("#sessionSel").value; if (!name) return;
-  await safe(async () => { await api("sessions/load", { name }); toast("Capture opened — you can analyse it offline", "ok"); await reloadFrames(); });
+  await safe(async () => { await api("sessions/load", { name }); resetTrace(); toast("Capture opened — you can analyse it offline", "ok"); await reloadFrames(); });
 }
 
 /* ---------------- composer + send ---------------- */
@@ -922,12 +1008,11 @@ function connect() {
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type === "status") applyStatus(m.status);
-    else if (m.type === "frames") { appendFrames(m.items); applyStatus({ ...S.status, frames: S.frames.length ? Math.max(S.status.frames, S.frames[S.frames.length - 1].id + 1) : 0 }); }
+    else if (m.type === "frames") { appendFrames(m.items); refreshTraceSoon(); applyStatus({ ...S.status, frames: S.frames.length ? Math.max(S.status.frames, S.frames[S.frames.length - 1].id + 1) : 0 }); }
     else if (m.type === "marker") {
-      S.markers.push(m.marker);
-      $("#rows").insertAdjacentHTML("beforeend", markerRow(m.marker, S.markers.length - 1));
-      if (S.follow) scrollBottom();
-      renderMarkers(); toast(`★ Marked: ${m.marker.label}`, "");
+      if (m.index === S.markers.length) S.markers.push(m.marker);
+      else S.markers[m.index] = m.marker;
+      renderAll(); renderMarkers();
     }
     else if (m.type === "reframed") reloadFrames();
     else if (m.type === "error") toast(m.message, "err");
@@ -955,6 +1040,7 @@ function startPolling() {
       if (st.frames > 0 && (last < 0 || st.frames - 1 > last)) {
         const r = await api(`frames?after=${last}&limit=2000`);
         appendFrames(r.items);
+        refreshTraceSoon();
       }
       applyStatus(st);
     } catch (e) { /* server gone: keep trying */ }
@@ -999,6 +1085,8 @@ function bind() {
     const b = e.target.closest(".b"); const row = e.target.closest(".frow");
     if (b) highlightOffset(+b.dataset.off);
     if (row) selectFrame(+row.dataset.id);
+    const mark = e.target.closest("[data-marker]");
+    if (mark) whatChanged(+mark.dataset.marker);
   });
   document.addEventListener("mouseover", tipShow);
   document.addEventListener("scroll", () => $("#tooltip").classList.add("hidden"), true);
@@ -1014,7 +1102,22 @@ function bind() {
   $$(".tabs button").forEach(b => b.onclick = () => switchTab(b.dataset.tab));
   $("#markBtn").onclick = openMarker;
   $("#markerForm").onsubmit = addMarker;
-  $("#markerCancel").onclick = () => $("#markerPop").classList.add("hidden");
+  $("#eventSelect").onchange = e => e.target.value === "" ? resetTrace() : whatChanged(+e.target.value);
+  $("#eventWindow").onchange = () => { updateTraceAxis(); if (traceIndex !== null) whatChanged(traceIndex); };
+  $("#eventScope").addEventListener("click", e => {
+    const b = e.target.closest("[data-event-frame]"); if (!b) return;
+    safe(async () => {
+      const id = +b.dataset.eventFrame, current = traceRequest, marker = traceIndex;
+      if (!S.byId.has(id)) {
+        const f = await api(`frames/${id}`);
+        if (marker !== traceIndex || current !== traceRequest) return;
+        S.byId.set(id, f);
+      }
+      selectFrame(id, false);
+      if (matchMedia("(max-width: 960px)").matches) $("#sidePane").scrollIntoView({block:"nearest"});
+    });
+  });
+  $("#markerCancel").onclick = () => { $("#markerPop").classList.add("hidden"); $("#markBtn").focus(); };
   $("#findForm").onsubmit = findValue;
   $("#findResults").addEventListener("click", e => { const r = e.target.closest("[data-go]"); if (r) goHit(r); });
   $("#markerList").addEventListener("click", e => {

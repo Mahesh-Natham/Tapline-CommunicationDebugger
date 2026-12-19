@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tapline</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f7cff'/%3E%3Cpath d='M6 20h5l3-8 4 12 3-7h5' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f395b'/%3E%3Cpath d='M6 20h5l3-8 4 12 3-7h5' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -22,7 +22,7 @@
 
 <section id="connection" aria-label="Capture setup">
   <div class="setup-header">
-    <div><p class="eyebrow">CAPTURE SETUP</p><h1 id="workspaceTitle">Signal workspace</h1></div>
+    <div><h1 id="workspaceTitle">Capture setup</h1></div>
     <div class="setup-mode">
       <span class="lock-tag hidden" id="tapLock">RX only</span>
       <div class="seg" id="modeSeg" role="group" aria-label="Mode" data-tour="mode">
@@ -101,8 +101,34 @@
 
 <main id="main">
   <section id="framesPane" class="pane">
+    <section id="eventScope" aria-label="Activity around a display action">
+      <div class="scope-head">
+        <div><h2>Event trace</h2><p>Host receive times, not a wire waveform</p></div>
+        <button class="mark-action" id="markBtn" data-tour="mark">Mark action <kbd>Space</kbd></button>
+      </div>
+      <div id="markerPop" class="inline-marker hidden">
+        <form id="markerForm">
+          <label for="markerLabel">Action label</label>
+          <input id="markerLabel" placeholder="e.g. Pressed UP" maxlength="200">
+          <button class="ghost tiny" type="button" id="markerCancel">Cancel</button>
+          <button class="primary tiny">Save action</button>
+        </form>
+      </div>
+      <div class="scope-controls">
+        <label class="scope-field"><span>Action</span><select id="eventSelect"><option value="">No actions marked</option></select></label>
+        <label class="scope-field"><span>Window</span><select id="eventWindow"><option value="0.25">±250 ms</option><option value="1">±1 s</option><option value="2" selected>±2 s</option><option value="5">±5 s</option></select></label>
+        <span id="eventStatus" role="status">Mark an action to isolate nearby traffic.</span>
+      </div>
+      <div id="eventLanes" aria-label="Two direction lanes">
+        <div class="scope-axis"><span></span><div><span id="axisBefore">−2 s</span><span>Action</span><span id="axisAfter">+2 s</span></div></div>
+        <div class="scope-lane lane-display"><span><b>Display → Controller</b><small id="displayFrames">—</small></span><div class="scope-track" id="displayTrack"></div></div>
+        <div class="scope-lane lane-controller"><span><b>Controller → Display</b><small id="controllerFrames">—</small></span><div class="scope-track" id="controllerTrack"></div></div>
+      </div>
+      <div id="eventPackets" class="event-packets hidden" aria-label="Open a frame from either lane"></div>
+      <details id="eventChanges" class="trace-changes hidden"><summary>Pattern changes near this action</summary><div id="eventChangesBody"></div></details>
+    </section>
     <div class="pane-head">
-      <strong class="panel-title">Traffic</strong>
+      <strong class="panel-title">Full traffic</strong>
       <input id="filter" type="search" placeholder="Search hex, type or channel" aria-label="Filter messages">
       <select id="viewMode" class="viewmode" title="How to show the bytes" aria-label="Show bytes as">
         <option value="hex">Hex</option><option value="ascii">ASCII</option><option value="both">Hex + ASCII</option>
@@ -110,7 +136,6 @@
       <label class="toggle" title="Keep the newest message in view"><input type="checkbox" id="follow" checked> Follow</label>
     </div>
     <div class="capture-lanes" aria-label="Traffic controls">
-    <button class="pill amber" id="markBtn" data-tour="mark">Mark event <kbd>Space</kbd></button>
       <label class="field inline"><span>Direction</span><select id="direction">
         <option value="">Both / all</option><option value="ctrl→disp">Controller → Display</option>
         <option value="disp→ctrl">Display → Controller</option>
@@ -135,7 +160,7 @@
   <section id="sidePane" class="pane">
     <nav class="tabs" aria-label="Analysis tools">
       <button data-tab="inspect" class="on">Inspect</button>
-      <button data-tab="events">Events</button>
+      <button data-tab="events">Markers</button>
       <button data-tab="find" data-tour="find">Find value</button>
       <button data-tab="map">Byte map</button>
       <button data-tab="checksum">Checksum</button>
@@ -187,7 +212,7 @@
 
     <div class="tab-body hidden" id="tab-events">
       <h2 class="section-title">Display events</h2>
-      <p class="muted">Press <kbd>Space</kbd> when you operate the display. Name the action and then inspect the traffic near it.</p>
+      <p class="muted">Press <kbd>Space</kbd> when you operate the display. Pick a saved marker to load both directions in the Event trace.</p>
       <div id="markerList"></div>
     </div>
 
@@ -300,14 +325,6 @@
 
 <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
 <div id="toasts" aria-live="polite"></div>
-
-<div id="markerPop" class="popover hidden">
-  <form id="markerForm">
-    <div class="card-title">What just happened?</div>
-    <input id="markerLabel" placeholder="e.g. display shows 25.0 °C" maxlength="200">
-    <div class="actions"><button type="button" class="ghost" id="markerCancel">Cancel</button><button class="primary">Add marker</button></div>
-  </form>
-</div>
 
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-card" id="modalCard"></div>
