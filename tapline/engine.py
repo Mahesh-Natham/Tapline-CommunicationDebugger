@@ -312,7 +312,7 @@ class Engine:
             self._emit({"type": "status", "status": self.status()})
 
     # -- framing ----------------------------------------------------------------
-    def set_rule(self, rule: Rule) -> None:
+    def set_rule(self, rule: Rule, *, persist: bool = True) -> None:
         self.rule = rule
         framer = StreamFramer(rule)
         frames: list[Frame] = []
@@ -327,9 +327,13 @@ class Engine:
         self._framer = framer
         self.frames = frames
         self.invalidate_types()
-        self.protocol.framing = rule_to_json(rule)
-        self.save_protocol()
-        self._emit({"type": "reframed", "count": len(frames), "rule": rule_to_json(rule)})
+        framing = rule_to_json(rule)
+        if persist:
+            self.protocol.framing = framing
+            self.save_protocol()
+            if self._writer:
+                self._writer.write_meta({"rule": framing})
+        self._emit({"type": "reframed", "count": len(frames), "rule": framing})
 
     # -- markers --------------------------------------------------------------
     def add_marker(self, label: str, note: str = "", expected: str | None = None,
@@ -501,7 +505,15 @@ class Engine:
         self.rx_bytes = sum(self.rx_by_channel.values())
         self.session_name = name
         self.source_label = f"Saved session {name}"
-        self.set_rule(self.rule)
+        rule = self.rule
+        if isinstance(meta.get("rule"), dict):
+            try:
+                rule = rule_from_json(meta["rule"])
+            except (TypeError, ValueError, OverflowError):
+                # Older/corrupt logs may not contain usable framing metadata.
+                pass
+        # Reviewing a capture must not replace the project's default framing.
+        self.set_rule(rule, persist=False)
         self._emit({"type": "status", "status": self.status()})
 
     # -- Raspberry Pi Pico bridge (I²C / SPI sending) ---------------------------------------

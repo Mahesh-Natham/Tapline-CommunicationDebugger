@@ -8,6 +8,10 @@ The server declines Send mode in UART Tap and both serial source objects refuse 
 
 The event marker records the browser time when the marker form opens, not when the operator finishes naming the event. The event view reports nearby frames for each direction independently. Consider it a shortlist to inspect, not a transaction pairing engine. Gap-based framing is heuristic, especially through USB. Select an explicit framing rule once you know your message boundaries. If close ordering or measured latency matters, use a suitable logic analyzer with both lines on the same sample clock; the USB timestamp is not a scope measurement.
 
+## Reviewing saved captures
+
+Reopening a capture restores the framing recorded in its log, including the last rule applied while that capture was recording. This does not overwrite the project's saved default. **Start capture** uses the rule currently shown in the workspace, so review or change it before starting another recording. Old logs without a usable rule still open with the current framing.
+
 ## Layout
 
 The top-level workspace follows a hardware console hierarchy: capture controls and state first, a dense traffic table next, then an analysis panel that retains the inspector and existing tools. Fine grid lines, muted surfaces, typed direction labels and monospaced payloads carry the detail. The two directions use different accents as a secondary cue, not the only cue. The mark action stays next to traffic rather than at the bottom of the application. The same controls stack at narrow widths. UI assets are local; no new runtime dependencies.

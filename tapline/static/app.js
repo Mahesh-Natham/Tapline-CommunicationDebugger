@@ -217,7 +217,8 @@ async function startNow(src) {
     if (sourceKind(src) === "serial" && $("#source2").value &&
         !$("#secondWrap").matches(".hidden,.other-source")) body.config2 = currentConfig($("#source2").value);
     const st = await api("start", body);  // throws on failure: keep what's on screen
-    S.frames = []; S.byId.clear(); S.markers = []; S.selected = null; S.windowEnd = null; S.oldestLoaded = null;
+    S.frames = []; S.byId.clear(); S.markers = []; S.windowEnd = null; S.oldestLoaded = null;
+    resetFrameReferences();
     $("#direction").value = "";
     resetTrace(); renderMarkers();
     renderAll(); clearInspect();
@@ -468,6 +469,18 @@ function highlightOffset(off) {
 
 /* ---------------- inspector ---------------- */
 function clearInspect() { $("#inspect").classList.add("hidden"); $("#inspectEmpty").classList.remove("hidden"); }
+let frameRevision = 0;
+let findRequest = 0;
+function resetFrameReferences() {
+  ++frameRevision;
+  ++findRequest;
+  S.selected = null;
+  S.selRange = null;
+  S.hitCells = null;
+  S.composeBase = null;
+  $("#findResults").replaceChildren();
+  clearInspect();
+}
 async function inspect(id, opts = {}) {
   const f = S.byId.get(id);
   if (!f) return;
@@ -480,7 +493,7 @@ async function inspect(id, opts = {}) {
   $("#fieldForm").classList.add("hidden"); $("#selInfo").classList.add("hidden"); $("#diffBox").classList.add("hidden");
   let dec = { values: {}, fields: [], type: null, checksum_ok: null };
   try { dec = await api("protocol/decode", { frame_id: id }); } catch (e) { /* frame may be gone after reframe */ }
-  if (S.selected !== id && !opts.force) return;
+  if (S.selected !== id || S.byId.get(id) !== f) return;
   const fieldCells = new Set();
   dec.fields.forEach(fl => { const n = fieldSize(fl.type); for (let i = 0; i < n; i++) fieldCells.add(fl.offset + i); });
   $("#cells").innerHTML = bytes.map((b, i) => `<div class="cell${fieldCells.has(i) ? " fld" : ""}${S.hitCells && i >= S.hitCells[0] && i < S.hitCells[0] + S.hitCells[1] ? " hit" : ""}" data-i="${i}"><span class="i">${i}</span><span class="v">${b.toString(16).toUpperCase().padStart(2, "0")}</span></div>`).join("");
@@ -855,9 +868,12 @@ async function addMarker(e) {
 async function findValue(e) {
   if (e) e.preventDefault();
   const q = $("#findQ").value.trim();
-  if (!q) { $("#findResults").innerHTML = ""; return; }
+  const request = ++findRequest;
+  $("#findResults").replaceChildren();
+  if (!q) return;
   await safe(async () => {
     const r = await api(`search?q=${encodeURIComponent(q)}`);
+    if (request !== findRequest || $("#findQ").value.trim() !== q) return;
     if (!r.hits.length) { $("#findResults").innerHTML = `<p class="muted">Not found in ${S.frames.length} messages. Try a nearby value, or capture while the display shows it.</p>`; return; }
     $("#findResults").innerHTML = `<p class="muted small">${r.hits.length}${r.hits.length >= 500 ? "+" : ""} matches — best first (matches near a ★ marker rank higher)</p>` +
       r.hits.slice(0, 200).map(h => `<div class="result" data-go="${h.frame_id}" data-off="${h.offset}" data-len="${h.length}">
@@ -867,12 +883,18 @@ async function findValue(e) {
 }
 async function goHit(el) {
   const id = +el.dataset.go;
-  if (!S.byId.has(id)) { toast("That message is not loaded — use Load older"); return; }
+  const revision = frameRevision;
+  if (!S.byId.has(id)) {
+    const frame = await safe(() => api(`frames/${id}`));
+    if (!frame || revision !== frameRevision) return;
+    S.byId.set(id, frame);
+  }
   S.selected = id;
   $$(".frow.sel").forEach(r => r.classList.remove("sel"));
   const row = $(`.frow[data-id="${id}"]`);
   if (row) { row.classList.add("sel"); row.scrollIntoView({ block: "center", behavior: "smooth" }); S.follow = false; $("#follow").checked = false; }
-  await inspect(id, { hit: [+el.dataset.off, +el.dataset.len], force: true });
+  await inspect(id, { hit: [+el.dataset.off, +el.dataset.len] });
+  if (revision !== frameRevision || S.selected !== id) return;
   switchTab("inspect");
   setSel(+el.dataset.off, +el.dataset.off + +el.dataset.len - 1); showSelInfo();
 }
@@ -941,12 +963,17 @@ async function openProject() {
     const r = await api("projects/open", { name });
     S.protocol = r.protocol; $("#projectNew").value = "";
     toast(`Project “${name}” opened`, "ok");
-    resetTrace(); await reloadFrames(); renderProtocol();
+    resetFrameReferences(); resetTrace(); applyStatus(r.status); await reloadFrames(); renderProtocol();
   });
 }
 async function loadSession() {
   const name = $("#sessionSel").value; if (!name) return;
-  await safe(async () => { await api("sessions/load", { name }); resetTrace(); toast("Capture opened — you can analyse it offline", "ok"); await reloadFrames(); });
+  await safe(async () => {
+    const st = await api("sessions/load", { name });
+    resetFrameReferences(); resetTrace(); applyStatus(st);
+    await reloadFrames();
+    toast("Capture opened — you can analyse it offline", "ok");
+  });
 }
 
 /* ---------------- composer + send ---------------- */
@@ -1115,7 +1142,10 @@ function connect() {
       else S.markers[m.index] = m.marker;
       renderAll(); renderMarkers();
     }
-    else if (m.type === "reframed") reloadFrames();
+    else if (m.type === "reframed") {
+      resetFrameReferences();
+      reloadFrames();
+    }
     else if (m.type === "error") toast(m.message, "err");
     else if (m.type === "progress" && m.message) toast(m.message);
     else if (m.type === "detect_progress" && $("#detBar")) {
