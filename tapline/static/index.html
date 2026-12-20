@@ -9,20 +9,13 @@
 </head>
 <body>
 <header id="topbar">
-  <div class="brand">
+  <div class="brand" title="Tapline communication debugger">
     <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="5"/><path d="M6 22h5V10h7v12h8"/></svg>
-    <div><strong>Tapline</strong><small>Communication debugger</small></div>
+    <div><strong>Tapline</strong></div>
   </div>
-  <div class="session-actions">
-    <span class="local-indicator">LOCAL WORKSPACE</span>
-    <button class="ghost" id="guideBtn" title="Learn to capture display traffic">Help</button>
-    <button class="primary" id="startBtn" data-tour="start">Start capture</button>
-  </div>
-</header>
-
 <section id="connection" aria-label="Capture setup">
   <div class="setup-header">
-    <div><h1 id="workspaceTitle">Capture setup</h1>
+    <div><h1 id="workspaceTitle" class="sr-only">Capture setup</h1>
       <p id="captureSummary" class="capture-summary hidden"></p></div>
     <div class="setup-mode">
       <span class="lock-tag hidden" id="tapLock">RX only</span>
@@ -55,8 +48,8 @@
     <label class="field only-serial only-tap"><span>Data</span><select id="bytesize"></select></label>
     <label class="field only-serial only-tap"><span>Parity</span><select id="parity"></select></label>
     <label class="field only-serial only-tap"><span>Stop</span><select id="stopbits"></select></label>
-    <button class="ghost only-detect" id="detectBtn" title="Listen and guess baud rate and format (never transmits)">Detect settings</button>
-    <button class="ghost tiny only-serial" id="secondBtn" title="Listen to the other direction on a second adapter">Add second RX</button>
+    <button class="ghost only-detect" id="detectBtn" title="Listen and guess baud rate and format (never transmits)">Detect</button>
+    <button class="ghost tiny only-serial" id="secondBtn" title="Listen to the other direction on a second adapter">+ Second RX</button>
     <label class="field hidden" id="secondWrap"><span>Other direction</span><select id="source2"></select></label>
 
     <label class="field only-ladev"><span>Analyzer</span>
@@ -74,40 +67,34 @@
     <label class="field only-can"><span>Interface</span><select id="canIf"></select></label>
     <label class="field only-can"><span>Channel</span><input id="canCh" placeholder="COM6 · can0 · PCAN_USBBUS1" style="width:170px"></label>
     <label class="field only-can"><span>Bitrate</span><select id="canRate"></select></label>
-    <button class="ghost tiny" id="wiringBtn" title="How to connect this kind of link">Wiring guide</button>
+    <button class="ghost tiny" id="wiringBtn" title="How to connect this kind of link">Wiring</button>
   </div>
 
-  <div id="hintbar"><span id="srcHint"></span><button class="link" id="hintGuide">Setup help</button></div>
 </section>
-<div id="subbar">
-  <div class="group">
-    <label class="field inline"><span>Framing</span><select id="frameKind">
-      <option value="gap">Silence gap</option>
-      <option value="delimiter">Start / end bytes</option>
-      <option value="length">Header + length byte</option>
-      <option value="fixed">Fixed length</option>
-      <option value="modbus">Modbus RTU (CRC)</option>
-      <option value="native">As delivered (I²C/SPI/CAN)</option>
-    </select></label>
-    <span id="frameParams" class="row-inline"></span>
-    <button class="ghost tiny" id="applyFraming">Apply</button>
-    <button class="ghost tiny" id="guessFraming" title="Try common framings on the data and rank them">Guess</button>
+  <div class="session-actions">
+    <button class="ghost" id="guideBtn" title="Learn to capture display traffic">Help</button>
+    <button class="primary" id="startBtn" data-tour="start">Start capture</button>
   </div>
-  <div class="group right muted" id="statusText">Not capturing</div>
-  <div class="group logbox">
-    <span class="rec hidden" id="recPill" title="Every byte is saved to a log file in your project folder">Recording</span>
-    <a class="btn ghost tiny" id="aiExport" href="api/export/ai.md" download title="One readable file with the capture, your notes and a byte analysis — give it to Claude or ChatGPT">Analysis report</a>
-    <a class="btn ghost tiny" id="logExport" href="api/export/log.jsonl" download title="The raw log file (every byte with its timestamp)">Raw log</a>
-  </div>
-</div>
+</header>
+<div id="hintbar"><span id="srcHint"></span><button class="link" id="hintGuide">Setup help</button></div>
 
 <main id="main">
   <section id="eventScope" aria-label="Activity around a display action">
+      <div class="scope-bar">
       <div class="scope-head">
-        <div><p class="scope-kicker" id="scopeKicker">Display bench</p><h2 id="scopeTitle">Wire Map</h2>
-          <p id="scopeSubtitle">See what traveled in each direction around a display action.</p></div>
+        <div><p class="scope-kicker" id="scopeKicker">Display bench</p><h2 id="scopeTitle">Wire Map</h2></div>
         <button class="mark-action" id="markBtn" data-tour="mark">Mark action <kbd>Space</kbd></button>
       </div>
+      <div class="scope-controls">
+        <label class="scope-field"><span>Action</span><select id="eventSelect"><option value="">No actions marked</option></select></label>
+        <label class="scope-field"><span>Window</span><select id="eventWindow"><option value="0.25">±250 ms</option><option value="1">±1 s</option><option value="2" selected>±2 s</option><option value="5">±5 s</option></select></label>
+        <div id="scopeView" class="scope-switch" role="group" aria-label="Event view">
+          <button type="button" data-scope-view="wire" aria-pressed="true">Wire Map</button>
+          <button type="button" data-scope-view="timeline" aria-pressed="false">Timeline</button>
+        </div>
+      </div>
+      </div>
+      <div class="scope-note"><p id="scopeSubtitle">See what traveled in each direction around a display action.</p><span id="eventStatus" role="status">Mark an action to isolate nearby traffic.</span></div>
       <div id="markerPop" class="inline-marker hidden">
         <form id="markerForm">
           <label for="markerLabel">Action label</label>
@@ -116,47 +103,36 @@
           <button class="primary tiny">Save action</button>
         </form>
       </div>
-      <div class="scope-controls">
-        <label class="scope-field"><span>Action</span><select id="eventSelect"><option value="">No actions marked</option></select></label>
-        <label class="scope-field"><span>Window</span><select id="eventWindow"><option value="0.25">±250 ms</option><option value="1">±1 s</option><option value="2" selected>±2 s</option><option value="5">±5 s</option></select></label>
-        <span id="eventStatus" role="status">Mark an action to isolate nearby traffic.</span>
-        <div id="scopeView" class="scope-switch" role="group" aria-label="Event view">
-          <button type="button" data-scope-view="wire" aria-pressed="true">Wire Map</button>
-          <button type="button" data-scope-view="timeline" aria-pressed="false">Timeline</button>
-        </div>
-      </div>
       <figure id="wireMap" aria-label="UART signal directions">
         <div class="wire-sheet">
-          <svg viewBox="0 0 1180 262" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+          <svg viewBox="0 0 820 132" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
 <defs>
-<marker id="redarrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0 1L8 4.5 0 8Z" fill="#a94132"/></marker>
-<marker id="bluearrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0 1L8 4.5 0 8Z" fill="#216bb5"/></marker>
+<marker id="redarrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0 1L8 4.5 0 8Z" fill="#b23c2a"/></marker>
+<marker id="bluearrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0 1L8 4.5 0 8Z" fill="#1c64b4"/></marker>
 </defs>
-<g font-family="DejaVu Sans">
-<text x="34" y="31" font-size="12" font-weight="bold" fill="#365669">DISPLAY / HMI</text>
-<text x="1009" y="31" font-size="12" font-weight="bold" fill="#365669">CONTROLLER / MCU</text>
-<rect x="33" y="50" width="153" height="146" rx="10" fill="#244358" stroke="#183548" stroke-width="2"/>
-<rect x="46" y="66" width="127" height="107" rx="4" fill="#e7eff3"/>
-<text x="63" y="93" fill="#2b4a5e" font-size="12" font-weight="bold">HMI INPUT</text>
-<rect x="60" y="110" width="100" height="38" rx="3" fill="#b14436"/>
-<text x="110" y="135" text-anchor="middle" fill="#fff" font-size="13" font-weight="bold">ACTION</text>
-<circle cx="109" cy="185" r="3" fill="#a9bdc9"/>
-<rect x="1003" y="50" width="146" height="146" rx="8" fill="#dce9e5" stroke="#4b776d" stroke-width="2"/>
-<rect x="1046" y="95" width="60" height="56" fill="#284840" rx="4"/>
-<text x="1076" y="127" fill="#fff" text-anchor="middle" font-size="12" font-weight="bold">MCU</text>
-<path d="M1016 71H1052V83M1135 71H1100V83M1016 170H1052V160M1135 170H1100V160" fill="none" stroke="#68978a" stroke-width="2"/>
-<g fill="#8aaba3"><circle cx="1015" cy="70" r="3"/><circle cx="1136" cy="70" r="3"/><circle cx="1015" cy="171" r="3"/><circle cx="1136" cy="171" r="3"/></g>
-<path d="M186 94H992" stroke="#a94132" stroke-width="2.5" marker-end="url(#redarrow)"/>
-<path d="M1003 156H196" stroke="#216bb5" stroke-width="2.5" marker-end="url(#bluearrow)"/>
+<g font-family="Segoe UI, system-ui, sans-serif" font-weight="600">
+<rect x="13" y="12" width="100" height="96" rx="8" fill="#0f2f42"/>
+<rect x="21" y="20" width="84" height="66" rx="4" fill="#e9f1f4"/>
+<text x="63" y="39" text-anchor="middle" font-size="11" fill="#24485c">DISPLAY</text>
+<rect x="30" y="49" width="66" height="26" rx="4" fill="#b23c2a"/>
+<text x="63" y="66" text-anchor="middle" font-size="11" fill="#fff">ACTION</text>
+<circle cx="63" cy="97" r="3" fill="#7f9dac"/>
+<rect x="707" y="12" width="100" height="96" rx="8" fill="#e0efe9" stroke="#3f7d6b" stroke-width="1.5"/>
+<path d="M717 24H738V48M797 24H776V48M717 96H738V76M797 96H776V76" fill="none" stroke="#74a898" stroke-width="1.5"/>
+<g fill="#74a898"><circle cx="717" cy="24" r="3"/><circle cx="797" cy="24" r="3"/><circle cx="717" cy="96" r="3"/><circle cx="797" cy="96" r="3"/></g>
+<rect x="716" y="46" width="82" height="32" rx="4" fill="#12493a"/>
+<text x="757" y="66" text-anchor="middle" font-size="10.5" fill="#fff">CONTROLLER</text>
+<path d="M113 44H699" stroke="#b23c2a" stroke-width="2" marker-end="url(#redarrow)"/>
+<path d="M707 86H121" stroke="#1c64b4" stroke-width="2" marker-end="url(#bluearrow)"/>
 <g id="wireMarkAnchor" class="hidden">
-<path d="M589 43V225" stroke="#829fac" stroke-width="1.5" stroke-dasharray="5 5"/>
-<circle cx="589" cy="94" r="6" fill="#f0f5f8" stroke="#a94132" stroke-width="2"/>
-<circle cx="589" cy="156" r="6" fill="#f0f5f8" stroke="#216bb5" stroke-width="2"/>
-<rect x="538" y="209" width="103" height="26" rx="3" fill="#203d50"/>
-<text x="589" y="227" text-anchor="middle" font-size="11" font-weight="bold" fill="#fff">MARK · 0 ms</text>
+<path d="M400 16V108" stroke="#7d96a3" stroke-width="1.2" stroke-dasharray="4 4"/>
+<circle cx="400" cy="44" r="5" fill="#fff" stroke="#b23c2a" stroke-width="2"/>
+<circle cx="400" cy="86" r="5" fill="#fff" stroke="#1c64b4" stroke-width="2"/>
+<rect x="355" y="107" width="90" height="20" rx="4" fill="#0f2f42"/>
+<text x="400" y="121" text-anchor="middle" font-size="11" fill="#fff">MARK · 0 ms</text>
 </g>
-<text x="218" y="76" font-size="13" font-weight="bold" fill="#903b2e">Display TX → Controller RX</text>
-<text x="962" y="201" text-anchor="end" font-size="13" font-weight="bold" fill="#1b5f9e">Controller TX → Display RX</text>
+<text x="128" y="35" font-size="12" fill="#8f2f20">Display TX → Controller RX</text>
+<text x="128" y="77" font-size="12" fill="#174f8e">Controller TX → Display RX</text>
 </g>
 </svg>
           <div class="wire-line wire-line-display">
@@ -186,16 +162,31 @@
     <div class="pane-head">
       <strong class="panel-title">Full traffic</strong>
       <input id="filter" type="search" placeholder="Search hex, type or channel" aria-label="Filter messages">
+      <label class="field inline"><span class="sr-only">Direction</span><select id="direction">
+        <option value="">Both / all</option><option value="ctrl→disp">Controller → Display</option>
+        <option value="disp→ctrl">Display → Controller</option>
+      </select></label>
       <select id="viewMode" class="viewmode" title="How to show the bytes" aria-label="Show bytes as">
         <option value="hex">Hex</option><option value="ascii">ASCII</option><option value="both">Hex + ASCII</option>
         <option value="dec">Decimal</option><option value="bin">Binary</option></select>
       <label class="toggle" title="Keep the newest message in view"><input type="checkbox" id="follow" checked> Follow</label>
     </div>
     <div class="capture-lanes" aria-label="Traffic controls">
-      <label class="field inline"><span>Direction</span><select id="direction">
-        <option value="">Both / all</option><option value="ctrl→disp">Controller → Display</option>
-        <option value="disp→ctrl">Display → Controller</option>
-      </select></label>
+<div id="subbar">
+  <div class="group">
+    <label class="field inline"><span>Framing</span><select id="frameKind">
+      <option value="gap">Silence gap</option>
+      <option value="delimiter">Start / end bytes</option>
+      <option value="length">Header + length byte</option>
+      <option value="fixed">Fixed length</option>
+      <option value="modbus">Modbus RTU (CRC)</option>
+      <option value="native">As delivered (I²C/SPI/CAN)</option>
+    </select></label>
+    <span id="frameParams" class="row-inline"></span>
+    <button class="ghost tiny" id="applyFraming">Apply</button>
+    <button class="ghost tiny" id="guessFraming" title="Try common framings on the data and rank them">Guess</button>
+  </div>
+</div>
       <div id="lineStats" class="line-stats hidden">
         <span class="lane"><i class="lane-c"></i> Controller TX <strong id="countController">0 B</strong></span>
         <span class="lane"><i class="lane-d"></i> Display TX <strong id="countDisplay">0 B</strong></span>
@@ -376,8 +367,13 @@
 </main>
 
 <footer id="toolbar">
-
+  <div class="muted" id="statusText">Not capturing</div>
+  <span class="rec hidden" id="recPill" title="Every byte is saved to a log file in your project folder">Recording</span>
   <span class="muted small" id="hint">Tip: hover any byte · click a byte to highlight that position in every message</span>
+  <div class="logbox">
+    <a class="btn ghost tiny" id="aiExport" href="api/export/ai.md" download title="One readable file with the capture, your notes and a byte analysis — give it to Claude or ChatGPT">Analysis report</a>
+    <a class="btn ghost tiny" id="logExport" href="api/export/log.jsonl" download title="The raw log file (every byte with its timestamp)">Raw log</a>
+  </div>
 </footer>
 
 <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
