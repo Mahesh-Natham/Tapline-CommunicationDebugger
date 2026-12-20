@@ -65,9 +65,10 @@ def _open(cfg: SerialConfig, timeout: float = 0.02) -> serial.Serial:
 class SerialSource(Source):
     name = "Serial"
 
-    def __init__(self, cfg: SerialConfig, channel: str = CTRL_TO_DISP):
+    def __init__(self, cfg: SerialConfig, channel: str = CTRL_TO_DISP, *, receive_only: bool = False):
         self.cfg = cfg
         self.channel = channel
+        self.receive_only = receive_only
         self.error: str | None = None
         self._ser: serial.Serial | None = None
         self._q: asyncio.Queue | None = None
@@ -122,6 +123,8 @@ class SerialSource(Source):
             yield item
 
     async def write(self, data: bytes) -> None:
+        if self.receive_only:
+            raise SourceError("This adapter is receive-only")
         if not self._ser:
             raise SourceError("The port is not open")
 

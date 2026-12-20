@@ -52,7 +52,7 @@ function chanClass(c) {
 function chanLabel(c) {
   if (c === "sent") return "you sent";
   if (c.startsWith("sent ")) return "you → " + c.slice(5);
-  return c.replace("ctrl→disp", "ctrl → disp").replace("disp→ctrl", "disp → ctrl").replace("master→slave", "master → slave").replace("slave→master", "slave → master");
+  return c.replace("ctrl→disp", "Controller → Display").replace("disp→ctrl", "Display → Controller").replace("master→slave", "master → slave").replace("slave→master", "slave → master");
 }
 function byteInfo(b, idx, bytes) {
   const ch = b >= 32 && b < 127 ? `'${String.fromCharCode(b)}'` : "·";
@@ -81,7 +81,8 @@ async function loadPorts() {
   S.ports = r.ports;
   const prev = $("#source").value || store("tl.source") || "simulator";
   const ports = r.ports.map(p => [p.device, portLabel(p)]);
-  $("#source").innerHTML = optgroup("Try without hardware", DEMOS) +
+  $("#source").innerHTML = optgroup("Display diagnostics", [["uart-tap", "UART tap · two adapters"]]) +
+    optgroup("Try without hardware", DEMOS) +
     optgroup("Serial ports (USB-TTL, RS-232, RS-485)", ports.length ? ports : [["", "No serial ports found — plug in an adapter, press ↻"]]) +
     optgroup("Logic analyzer", [["la-device", "Capture from a logic analyzer (sigrok)"], ["la-file", "Open a capture file (.sr)"]]) +
     optgroup("CAN bus", [["can", "CAN adapter"]]);
@@ -89,7 +90,12 @@ async function loadPorts() {
   const values = $$("#source option").map(o => o.value);
   $("#source").value = values.includes(prev) && prev ? prev : "simulator";
   const portItems = r.ports.map(p => [p.device, p.device]);
-  fillSelect($("#source2"), [["", "— none —"]].concat(portItems));
+  fillSelect($("#source2"), [["", "— none —"]].concat(portItems), $("#source2").value);
+  for (const id of ["tapController", "tapDisplay"]) {
+    const select = $("#" + id);
+    fillSelect(select, [["", "Select COM port"]].concat(ports), select.value || store("tl." + id) || "");
+    select.onchange = () => store("tl." + id, select.value);
+  }
   fillSelect($("#picoPort"), portItems.length ? portItems : [["", "No serial ports"]], store("tl.picoPort") || undefined);
   onSourceChange();
 }
@@ -107,6 +113,7 @@ function portLabel(p) {
   return tag && tag !== dev ? `${dev} · ${tag}` : dev;
 }
 function sourceKind(v) {
+  if (v === "uart-tap") return "tap";
   if (v === "la-device") return "ladev";
   if (v === "la-file") return "lafile";
   if (v === "can") return "can";
@@ -123,31 +130,35 @@ function onSourceChange() {
   if (kind === "can") loadCan();
   $("#hintbar").classList.remove("problem");
   $("#srcHint").innerHTML = sourceHint(v, kind);
+  $("#secondWrap").classList.toggle("other-source", kind !== "serial" || $("#link").value === "rs485");
+  updateTapControls();
+  updateScopeView();
 }
 function sourceHint(v, kind) {
-  if (kind === "demo") return "<b>Demo</b>: no settings needed, just press <b>▶ Start</b>. For your adapter, open <b>Source</b> and pick its <b>COM port</b>; Baud, Parity and Stop then appear here.";
+  if (kind === "tap") return "Passive TTL UART · one adapter per TX line. Leave adapter TX, power and handshake pins disconnected. <b>Check Wiring first.</b>";
+  if (kind === "demo") return "<b>Demo</b>: simulated traffic, no adapter needed. Select <b>UART tap</b> to capture both directions on real hardware.";
   if (kind === "serial" && !v) return "<b>No adapter found.</b> Plug in your USB-TTL, wait 3 s, press <b>↻</b>. Windows: check Device Manager → Ports (COM &amp; LPT); you may need the CH340 or CP210x driver.";
-  if (kind === "serial") return "Adapter selected: set <b>Baud / Data / Parity / Stop</b> above, or press <b>✨ Detect</b> while the board is running. Then <b>▶ Start</b>.";
-  if (kind === "ladev") return "Press <b>Scan</b> to find your logic analyzer, choose the protocol and pins, then <b>▶ Start</b>.";
-  if (kind === "lafile") return "Pick a saved <b>.sr</b> capture (or Import one), choose the protocol, then <b>▶ Start</b>.";
-  if (kind === "can") return "Choose interface, channel and bitrate (cars: usually 500k), then <b>▶ Start</b>.";
+  if (kind === "serial") return "Adapter selected: set <b>Baud / Data / Parity / Stop</b> above, or press <b>✨ Detect</b> while the board is running. Then <b>Start capture</b>.";
+  if (kind === "ladev") return "Press <b>Scan</b> to find your logic analyzer, choose the protocol and pins, then <b>Start capture</b>.";
+  if (kind === "lafile") return "Pick a saved <b>.sr</b> capture (or Import one), choose the protocol, then <b>Start capture</b>.";
+  if (kind === "can") return "Choose interface, channel and bitrate (cars: usually 500k), then <b>Start capture</b>.";
   return "";
 }
 function guide(tab = "demo") {
   const demo = `<ol>
-    <li><b>Source</b> → <b>UART display (demo)</b> → <b>▶ Start</b>. A fake controller starts talking to a fake display.</li>
+    <li><b>Source</b> → <b>UART display (demo)</b> → <b>Start capture</b>. A fake controller starts talking to a fake display.</li>
     <li>Messages appear on the left. Click one to see its bytes.</li>
     <li>The demo sends a temperature around <b>25</b>. Press <kbd>Space</kbd> to mark the moment and type “shows 25”.</li>
     <li>Open <b>Find value</b>, type <code>25</code>, <b>Find</b>. Click the top match → <b>Name these bytes…</b> → call it <code>temperature</code>.</li>
     <li>Open <b>Byte map</b> (constant / changing bytes) and <b>Checksum</b> (works out how the last byte is computed).</li>
     <li>Switch top-right to <b>Send</b>. Pick a message → <b>Edit &amp; send</b>, change a byte, <b>Send</b>. Tapline fixes the checksum for you.</li>
-    <li>Try the other demos in <b>Source</b>: Modbus RS-485, logic analyzer (UART / I²C / SPI), CAN car. Press <b>■ Stop</b> before switching.</li></ol>`;
+    <li>Try the other demos in <b>Source</b>: Modbus RS-485, logic analyzer (UART / I²C / SPI), CAN car. Press <b>Stop capture</b> before switching.</li></ol>`;
   const hw = `<ol>
-    <li><b>Wire it (listen only):</b> adapter <b>GND → board GND</b>, adapter <b>RX → controller TX</b> (the wire going to the display). Leave adapter TX unconnected. Set the adapter's jumper to the board voltage (3.3 V or 5 V). <b>🔌 Wiring</b> shows the picture.</li>
+    <li><b>Wire it (listen only):</b> on a confirmed low-voltage, common-ground TTL UART, connect the voltage-compatible adapter’s RX to controller TX and its ground to the verified signal reference. Leave TX, VCC and handshake pins disconnected. <b>🔌 Wiring</b> shows the picture.</li>
     <li>Plug the adapter into USB and press <b>↻</b> next to Source.</li>
     <li><b>Source</b> → under <b>Serial ports</b> pick your adapter (e.g. <code>COM5 — USB-SERIAL CH340</code>). Now <b>Link, Baud, Data, Parity, Stop</b> appear.</li>
     <li>Power the board. Press <b>✨ Detect</b>: it only listens and suggests the best settings; click one. Or choose Baud / Parity yourself.</li>
-    <li><b>▶ Start</b> (stay in <b>Sniff</b> mode). Messages should repeat in a pattern. Random bytes / 00 / FF → wrong baud. Nothing → check GND and that RX is on the controller's TX.</li>
+    <li><b>Start capture</b> (stay in <b>Sniff</b> mode). Messages should repeat in a pattern. Random bytes / 00 / FF → wrong baud. Nothing → check GND and that RX is on the controller's TX.</li>
     <li>If messages are cut in odd places, press <b>Guess</b> next to <b>Framing</b>.</li>
     <li>Change something on the display, press <kbd>Space</kbd>, then use <b>Find value</b> as in the demo.</li>
     <li><b>To send:</b> switch to <b>Send</b> and follow the checklist (disconnect controller TX from the display, adapter TX → display RX). Edit a captured message, <b>Send</b>, then mark ✓ / ✗ by what the display did.</li></ol>
@@ -173,6 +184,7 @@ function setupSettings() {
   $("#source").onchange = onSourceChange;
   $("#refreshPorts").onclick = () => safe(async () => { await loadPorts(); toast("Port list refreshed"); });
   $("#secondBtn").onclick = () => $("#secondWrap").classList.toggle("hidden");
+  $("#link").onchange = onSourceChange;
 }
 function saveSettings() {
   ["baud", "bytesize", "parity", "stopbits", "baudCustom"].forEach(k => store("tl." + k, $("#" + k).value));
@@ -194,7 +206,7 @@ function showProblem(msg) {
   $("#hintbar").classList.add("problem");
 }
 async function toggleStart() {
-  if (S.status.running) { await safe(async () => applyStatus(await api("stop", {}))); return; }
+  if (S.status.running) { await safe(async () => { applyStatus(await api("stop", {})); await reloadFrames(); }); return; }
   const src = $("#source").value;
   $("#hintbar").classList.remove("problem");
   try { await startNow(src); } catch (e) { toast(e.message, "err"); showProblem(e.message); }
@@ -202,9 +214,13 @@ async function toggleStart() {
 async function startNow(src) {
   await (async () => {
     const body = startBody(src);
-    if (sourceKind(src) === "serial" && $("#source2").value && !$("#secondWrap").classList.contains("hidden")) body.config2 = currentConfig($("#source2").value);
+    if (sourceKind(src) === "serial" && $("#source2").value &&
+        !$("#secondWrap").matches(".hidden,.other-source")) body.config2 = currentConfig($("#source2").value);
     const st = await api("start", body);  // throws on failure: keep what's on screen
-    S.frames = []; S.byId.clear(); S.markers = []; S.selected = null; S.windowEnd = null; S.oldestLoaded = null;
+    S.frames = []; S.byId.clear(); S.markers = []; S.windowEnd = null; S.oldestLoaded = null;
+    resetFrameReferences();
+    $("#direction").value = "";
+    resetTrace(); renderMarkers();
     renderAll(); clearInspect();
     applyStatus(st);
     toast(sourceKind(src) === "demo" ? "Demo running — watch the messages arrive" : sourceKind(src).startsWith("la") ? "Logic analyzer: capturing and decoding…" : `Listening — ${st.source}`, "ok");
@@ -212,8 +228,37 @@ async function startNow(src) {
 }
 
 /* ---------------- status ---------------- */
+function setSetupFolded(folded) {
+  $("#connection").classList.toggle("capture-folded", folded);
+  $("#settingsToggle").setAttribute("aria-expanded", String(!folded));
+}
+
+function updateTapControls() {
+  const locked = S.status.passive_tap || $("#source").value === "uart-tap";
+  const send = $("#modeSeg [data-mode=send]");
+  send.disabled = !!locked;
+  send.title = locked ? "Receive-only. Start a different source for active tests." : "Send your own messages";
+  $("#tapLock").classList.toggle("hidden", !locked);
+  $("#editSend").disabled = !!locked;
+}
 function applyStatus(st) {
+  const previouslyTapping = S.status.running && S.status.passive_tap;
+  const tapping = st.running && st.passive_tap;
   S.status = st;
+  if (tapping && !previouslyTapping) setSetupFolded(true);
+  if (!tapping && previouslyTapping) setSetupFolded(false);
+  $("#settingsToggle").classList.toggle("hidden", !tapping);
+  $("#captureSummary").classList.toggle("hidden", !tapping);
+  $("#captureSummary").textContent = tapping
+    ? `Display TX · ${st.tap_ports?.display || "not recorded"}   /   Controller TX · ${st.tap_ports?.controller || "not recorded"}`
+    : "";
+  updateTapControls();
+  updateScopeView();
+  const counts = st.rx_by_channel || {};
+  const directional = st.passive_tap || "ctrl→disp" in counts || "disp→ctrl" in counts;
+  $("#lineStats").classList.toggle("hidden", !directional);
+  $("#countController").textContent = (counts["ctrl→disp"] || 0).toLocaleString() + " B";
+  $("#countDisplay").textContent = (counts["disp→ctrl"] || 0).toLocaleString() + " B";
   $("#modbusBox").classList.toggle("hidden", st.link !== "rs485");
   const can = st.source_kind === "can" || st.source_kind === "sim-can";
   $("#composeLabel").textContent = can ? "CAN message (ID#DATA, e.g. 300#01 or 18FF50E5#01A2)" : "Message (hex)";
@@ -222,9 +267,9 @@ function applyStatus(st) {
   $("#picoState").textContent = st.pico ? `connected on ${st.pico}` : "not connected";
   const b = $("#startBtn");
   b.classList.toggle("running", !!st.running);
-  b.textContent = st.running ? "■ Stop" : "▶ Start";
+  b.textContent = st.running ? "Stop capture" : "Start capture";
   document.body.classList.toggle("send-mode", st.mode === "send");
-  $$("#modeSeg button").forEach(x => x.classList.toggle("on", x.dataset.mode === st.mode));
+  $$("#modeSeg button").forEach(x => { x.classList.toggle("on", x.dataset.mode === st.mode); x.setAttribute("aria-pressed", String(x.dataset.mode === st.mode)); });
   const dot = `<span class="dot ${st.running ? "live" : ""}"></span>`;
   const what = st.running ? esc(st.source) : (st.source ? `Stopped · ${esc(st.source)}` : "Not capturing");
   $("#recPill").classList.toggle("hidden", !(st.running && st.session));
@@ -238,7 +283,7 @@ function applyStatus(st) {
   if (!$("#hintbar").classList.contains("problem")) $("#srcHint").innerHTML = noData
     ? "<span class='nodata'>No bytes received yet.</span> Check: adapter <b>GND → board GND</b>, adapter <b>RX → controller TX</b>, the controller is powered and sending, and no other program (HTerm, Arduino…) has the port open."
     : sourceHint($("#source").value, sourceKind($("#source").value));
-  $("#statusText").innerHTML = `${dot}${what}${bytesTxt} · ${st.frames} messages${st.markers ? ` · ${st.markers} markers` : ""}${st.repeating ? " · <b>repeating send</b>" : ""}${st.project ? ` · project <b>${esc(st.project)}</b>` : ""}`;
+  $("#statusText").innerHTML = `${dot}${what}${bytesTxt} · ${st.frames} messages${st.markers ? ` · ${st.markers} marker${st.markers === 1 ? "" : "s"}` : ""}${st.repeating ? " · <b>repeating send</b>" : ""}${st.project ? ` · project <b>${esc(st.project)}</b>` : ""}`;
   if (st.rule && !document.activeElement?.closest?.("#subbar")) showRule(st.rule);
 }
 
@@ -329,9 +374,11 @@ function markerRow(m, i) {
   return `<div class="mrow" data-marker="${i}"><span>★</span><span class="t">${fmtTime(m.t)}</span><span>${esc(m.label)}</span></div>`;
 }
 function passesFilter(f) {
+  const direction = $("#direction").value;
+  if (direction && f.channel !== direction) return false;
   const q = $("#filter").value.trim().toLowerCase();
   if (!q) return true;
-  return f.hex.toLowerCase().includes(q.replace(/0x/g, "")) || (f.type || "").toLowerCase().includes(q) || f.channel.toLowerCase().includes(q) || chanLabel(f.channel).includes(q);
+  return f.hex.toLowerCase().includes(q.replace(/0x/g, "")) || (f.type || "").toLowerCase().includes(q) || f.channel.toLowerCase().includes(q) || chanLabel(f.channel).toLowerCase().includes(q);
 }
 function viewRange(list) {
   let end = list.length;
@@ -383,6 +430,7 @@ async function reloadFrames() {
   const m = await api("markers");
   S.markers = m.markers;
   renderAll(); renderMarkers();
+  if (traceIndex !== null && S.markers[traceIndex]) whatChanged(traceIndex);
   if (S.selected !== null && S.byId.has(S.selected)) inspect(S.selected); else clearInspect();
 }
 async function loadOlder() {
@@ -404,6 +452,8 @@ async function loadOlder() {
 }
 function selectFrame(id, scroll) {
   S.selected = id;
+  if (traceIndex !== null) paintWirePackets();
+  $$("#eventScope [data-event-frame]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.eventFrame === id)));
   $$(".frow.sel").forEach(r => r.classList.remove("sel"));
   const row = $(`.frow[data-id="${id}"]`);
   if (row) { row.classList.add("sel"); if (scroll) row.scrollIntoView({ block: "center", behavior: "smooth" }); }
@@ -419,6 +469,18 @@ function highlightOffset(off) {
 
 /* ---------------- inspector ---------------- */
 function clearInspect() { $("#inspect").classList.add("hidden"); $("#inspectEmpty").classList.remove("hidden"); }
+let frameRevision = 0;
+let findRequest = 0;
+function resetFrameReferences() {
+  ++frameRevision;
+  ++findRequest;
+  S.selected = null;
+  S.selRange = null;
+  S.hitCells = null;
+  S.composeBase = null;
+  $("#findResults").replaceChildren();
+  clearInspect();
+}
 async function inspect(id, opts = {}) {
   const f = S.byId.get(id);
   if (!f) return;
@@ -426,14 +488,22 @@ async function inspect(id, opts = {}) {
   const bytes = bytesOf(f.hex);
   $("#inspTitle").textContent = `Message #${f.id}`;
   $("#inspMeta").textContent = `· ${fmtTime(f.t_start)} · ${chanLabel(f.channel)} · ${bytes.length} bytes`;
+  updateWireInspector(f);
   S.selRange = null; S.hitCells = opts.hit || null;
   $("#fieldForm").classList.add("hidden"); $("#selInfo").classList.add("hidden"); $("#diffBox").classList.add("hidden");
+  // Draw this message's bytes together with its heading, so the two never disagree while the
+  // decode request is in flight; named-field highlights are added once it answers.
+  const drawCells = fieldCells => {
+    $("#cells").innerHTML = bytes.map((b, i) => `<div class="cell${fieldCells.has(i) ? " fld" : ""}${S.hitCells && i >= S.hitCells[0] && i < S.hitCells[0] + S.hitCells[1] ? " hit" : ""}" data-i="${i}"><span class="i">${i}</span><span class="v">${b.toString(16).toUpperCase().padStart(2, "0")}</span></div>`).join("");
+  };
+  drawCells(new Set());
+  $("#inspBadges").innerHTML = ""; $("#decoded").innerHTML = "";
   let dec = { values: {}, fields: [], type: null, checksum_ok: null };
   try { dec = await api("protocol/decode", { frame_id: id }); } catch (e) { /* frame may be gone after reframe */ }
-  if (S.selected !== id && !opts.force) return;
+  if (S.selected !== id || S.byId.get(id) !== f) return;
   const fieldCells = new Set();
   dec.fields.forEach(fl => { const n = fieldSize(fl.type); for (let i = 0; i < n; i++) fieldCells.add(fl.offset + i); });
-  $("#cells").innerHTML = bytes.map((b, i) => `<div class="cell${fieldCells.has(i) ? " fld" : ""}${S.hitCells && i >= S.hitCells[0] && i < S.hitCells[0] + S.hitCells[1] ? " hit" : ""}" data-i="${i}"><span class="i">${i}</span><span class="v">${b.toString(16).toUpperCase().padStart(2, "0")}</span></div>`).join("");
+  if (fieldCells.size) drawCells(fieldCells);
   let badges = "";
   if (dec.type) badges += `<span class="badge info">${esc(dec.type)}</span>`;
   if (dec.checksum_ok === true) badges += `<span class="badge ok">checksum ✓</span>`;
@@ -587,6 +657,200 @@ async function diffPrev() {
 }
 
 /* ---------------- markers ---------------- */
+const TRACE_CHANNELS = [
+  ["disp→ctrl", "#displayTrack", "#displayFrames", "display"],
+  ["ctrl→disp", "#controllerTrack", "#controllerFrames", "controller"]
+];
+let traceIndex = null, traceRequest = 0, traceTimer = null, traceSignature = "";
+let scopeView = store("tl.eventView") === "timeline" ? "timeline" : "wire";
+let wireFrames = [];
+const WIRE_PORTS = [
+  ["display", "disp→ctrl", "#wireDisplayPort", "#wireDisplayPacket"],
+  ["controller", "ctrl→disp", "#wireControllerPort", "#wireControllerPacket"]
+];
+function setWirePorts() {
+  for (const [device,, selector] of WIRE_PORTS) {
+    const port = S.status.tap_ports?.[device];
+    const el = $(selector);
+    el.textContent = port ? `${port} · adapter RX` : S.status.source_kind === "simulator" ? "Simulator" : "not assigned";
+    el.title = port || "";
+  }
+}
+function updateScopeView() {
+  const source = S.status.source_kind || $("#source").value;
+  const supported = ["uart-tap", "simulator"].includes(source);
+  const map = supported && scopeView === "wire";
+  $("#scopeView").classList.toggle("hidden", !supported);
+  $("#wireMap").classList.toggle("hidden", !map);
+  $("#eventLanes").classList.toggle("hidden", map);
+  $$("#scopeView [data-scope-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.scopeView === scopeView)));
+  $("#scopeSubtitle").textContent = map
+    ? "See what traveled in each direction around a display action."
+    : "Host receive times, not a wire waveform.";
+  setWirePorts();
+  updateScopeTitle();
+}
+function updateScopeTitle() {
+  const m = traceIndex === null ? null : S.markers[traceIndex];
+  $("#scopeTitle").textContent = m ? m.label : $("#wireMap").classList.contains("hidden") ? "Event trace" : "Wire Map";
+  $("#scopeKicker").textContent = m ? `Marked display action · ${String(traceIndex + 1).padStart(2,"0")}` : "Display bench";
+  $("#wireMarkAnchor").classList.toggle("hidden", !m);
+}
+function paintWirePackets(empty = "No frame in window") {
+  for (const [, channel,, selector] of WIRE_PORTS) {
+    const frames = wireFrames.filter(f => f.channel === channel);
+    // One featured frame per wire. The chronological list still exposes every returned frame.
+    const f = frames.find(x => x.id === S.selected) || frames.find(x => x.delta_ms >= 0) || frames.at(-1);
+    const btn = $(selector);
+    btn.disabled = !f;
+    if (!f) {
+      delete btn.dataset.eventFrame;
+      btn.textContent = empty;
+      btn.removeAttribute("aria-label");
+      btn.removeAttribute("aria-pressed");
+      btn.title = "";
+    } else {
+      const preview = f.hex.split(" ").slice(0, 6).join(" ") + (f.length > 6 ? " …" : "");
+      btn.dataset.eventFrame = f.id;
+      btn.textContent = `${markDelta(f.delta_ms)} · ${preview}`;
+      btn.title = `#${f.id} · ${chanLabel(f.channel)} · ${f.length} B · ${f.hex}`;
+      btn.setAttribute("aria-label", `Inspect ${chanLabel(f.channel)} frame ${f.id} at ${markDelta(f.delta_ms)}`);
+      btn.setAttribute("aria-pressed", String(S.selected === f.id));
+    }
+  }
+}
+function updateWireInspector(f) {
+  const channel = WIRE_PORTS.find(([,name]) => name === f?.channel);
+  const port = channel && S.status.tap_ports?.[channel[0]];
+  const match = wireFrames.find(x => x.id === f?.id);
+  const parts = [];
+  if (port) parts.push(`Adapter RX: ${port}`);
+  if (match) parts.push(`${markDelta(match.delta_ms)} from marked action (host)`);
+  const el = $("#wireInspectSource");
+  el.textContent = parts.join("  ·  ");
+  el.classList.toggle("hidden", !parts.length);
+}
+
+function markDelta(ms) {
+  return ms === 0 ? "0 ms" : `${ms > 0 ? "+" : "−"}${Math.abs(ms).toFixed(1)} ms`;
+}
+function traceWindow() { return Number($("#eventWindow").value); }
+function updateTraceAxis() {
+  const s = traceWindow(), scale = s < 1 ? `${s * 1000} ms` : `${s} s`;
+  $("#axisBefore").textContent = "−" + scale;
+  $("#axisAfter").textContent = "+" + scale;
+}
+function resetTrace() {
+  ++traceRequest;
+  traceIndex = null;
+  ++traceRequest;  // a nearby-frames answer still on its way must not repaint the cleared view
+  traceSignature = "";
+  wireFrames = [];
+  updateScopeTitle();
+  paintWirePackets("Waiting for a marker");
+  updateWireInspector(S.byId.get(S.selected));
+  clearTimeout(traceTimer);
+  traceTimer = null;
+  $("#eventSelect").value = "";
+  for (const [, track, count] of TRACE_CHANNELS) {
+    $(track).replaceChildren();
+    $(count).textContent = "—";
+  }
+  $("#eventPackets").replaceChildren();
+  $("#eventPackets").classList.add("hidden");
+  $("#eventChanges").classList.add("hidden");
+  $("#eventChangesBody").replaceChildren();
+  $("#eventStatus").textContent = "Mark an action to isolate nearby traffic.";
+}
+function renderMarkers() {
+  const sel = $("#eventSelect");
+  const opts = [["", S.markers.length ? "Choose a marked action" : "No actions marked"]];
+  S.markers.forEach((m, i) => opts.push([i, `${fmtTime(m.t)} · ${m.label}`]));
+  if (opts.length !== sel.options.length || opts.some(([v,l],i) => sel.options[i]?.value !== String(v) || sel.options[i]?.text !== l))
+    fillSelect(sel, opts);
+  sel.value = traceIndex === null ? "" : String(traceIndex);
+  $("#markerList").innerHTML = S.markers.length ? S.markers.map((m, i) => `<div class="mitem">
+    <span><span class="mono small">${fmtTime(m.t)}</span> ${esc(m.label)}</span>
+    <span class="row-inline"><button class="ghost tiny" data-near="${i}">Show in trace</button>${/\d/.test(m.label) ? `<button class="ghost tiny" data-findm="${i}">Find number</button>` : ""}</span>
+  </div>`).join("") : '<p class="muted small">No markers yet.</p>';
+}
+function renderTrace(data, m) {
+  const half = data.window_s * 1000, all = [];
+  const focused = document.activeElement?.closest?.("[data-event-frame]");
+  const focusedParent = focused?.parentElement?.id;
+  const focusedId = focused?.dataset.eventFrame;
+  let total = 0;
+  for (const [channel, track, count, className] of TRACE_CHANNELS) {
+    const lane = data.directions.find(d => d.channel === channel);
+    const frames = lane?.frames || [];
+    total += lane?.count || 0;
+    $(count).textContent = lane?.count ? `${lane.count} frame${lane.count === 1 ? "" : "s"}` : "No frames";
+    $(track).innerHTML = frames.map(f => {
+      all.push({...f, className, channel});
+      const pos = Math.max(0, Math.min(100, (f.delta_ms + half) / (half * 2) * 100));
+      return `<button type="button" class="trace-tick" style="--pos:${pos.toFixed(2)}%" data-event-frame="${f.id}" aria-pressed="${S.selected === f.id}" title="#${f.id} · ${markDelta(f.delta_ms)} · ${esc(f.hex)}"><span class="sr-only">${esc(chanLabel(channel))} frame ${f.id}, ${markDelta(f.delta_ms)}</span></button>`;
+    }).join("");
+  }
+  all.sort((x,y) => x.delta_ms-y.delta_ms || x.id-y.id);
+  wireFrames = all;
+  paintWirePackets();
+  updateWireInspector(S.byId.get(S.selected));
+  $("#eventPackets").innerHTML = all.map(f => `<button class="trace-packet ${f.className}" type="button" data-event-frame="${f.id}" aria-pressed="${S.selected === f.id}"
+    title="${esc(chanLabel(f.channel))} · ${esc(f.hex)}" aria-label="${esc(chanLabel(f.channel))} frame ${f.id}, ${markDelta(f.delta_ms)}"><span>#${f.id}</span> ${markDelta(f.delta_ms)}</button>`).join("");
+  $("#eventPackets").classList.toggle("hidden", !all.length);
+  const changed = data.changed.slice(0, 16);
+  const patterns = data.new_types.slice(0, 12);
+  $("#eventChangesBody").innerHTML = changed.map(id => `<button type="button" class="trace-packet" data-event-frame="${id}" aria-label="Inspect changed frame ${id}">#${id}</button>`).join("") +
+    patterns.map(pattern => `<code title="New prefix and length pattern">${esc(pattern)}</code>`).join("");
+  $("#eventChanges").classList.toggle("hidden", !changed.length && !patterns.length);
+  if (focusedParent && focusedId && /^\d+$/.test(focusedId)) {
+    document.getElementById(focusedParent)?.querySelector(`[data-event-frame="${focusedId}"]`)?.focus({preventScroll:true});
+  }
+  $("#eventStatus").textContent = total
+    ? `${total} frame${total === 1 ? "" : "s"} near “${m.label}”${total > all.length ? ` · showing ${all.length}` : ""}`
+    : "No two-way UART frames in this window.";
+}
+async function whatChanged(i, { live = false } = {}) {
+  const m = S.markers[i]; if (!m) return;
+  const s = traceWindow(), request = ++traceRequest;
+  if (!live) {
+    traceSignature = "";
+    wireFrames = [];
+    paintWirePackets("Reading frames…");
+    updateWireInspector(S.byId.get(S.selected));
+    for (const [, track, count] of TRACE_CHANNELS) { $(track).replaceChildren(); $(count).textContent = "—"; }
+    $("#eventPackets").classList.add("hidden");
+    $("#eventChanges").classList.add("hidden");
+    $("#eventStatus").textContent = "Reading frames…";
+  }
+  traceIndex = i;
+  updateScopeTitle();
+  $("#eventSelect").value = String(i);
+  updateTraceAxis();
+  try {
+    const data = await api(`markers/${i}/nearby?window=${s}`);
+    if (request !== traceRequest || S.markers[i]?.t !== m.t) return;
+    const signature = JSON.stringify([data.directions, data.new_types, data.changed]);
+    if (signature !== traceSignature) {
+      traceSignature = signature;
+      renderTrace(data, m);
+    }
+  } catch (err) {
+    if (request === traceRequest) {
+      if (!wireFrames.length) paintWirePackets("Frame lookup failed");
+      $("#eventStatus").textContent = "Could not load event traffic: " + err.message;
+    }
+  }
+}
+function refreshTraceSoon() {
+  if (traceIndex === null || traceTimer || !S.status.running) return;
+  const mark = S.markers[traceIndex];
+  if (!mark || Date.now()/1000 - mark.t > traceWindow()+1) return;
+  traceTimer = setTimeout(() => {
+    traceTimer = null;
+    if (traceIndex !== null) whatChanged(traceIndex, {live: true});
+  }, 180);
+}
 function openMarker() {
   $("#markerPop").classList.remove("hidden");
   $("#markerPop").dataset.t = Date.now() / 1000;
@@ -595,25 +859,16 @@ function openMarker() {
 }
 async function addMarker(e) {
   e.preventDefault();
-  const label = $("#markerLabel").value.trim() || "Something happened";
+  const label = $("#markerLabel").value.trim() || "Display action";
   const t = parseFloat($("#markerPop").dataset.t);
   $("#markerPop").classList.add("hidden");
-  await safe(() => api("markers", { label, t }));
-}
-function renderMarkers() {
-  $("#markerList").innerHTML = S.markers.length ? S.markers.map((m, i) => `<div class="mitem"><span>★ <span class="mono small">${fmtTime(m.t)}</span> ${esc(m.label)}</span>
-    <span class="row-inline"><button class="ghost tiny" data-near="${i}">What changed?</button>${/\d/.test(m.label) ? `<button class="ghost tiny" data-findm="${i}">Find number</button>` : ""}</span></div>`).join("")
-    : `<p class="muted small">No markers yet.</p>`;
-}
-async function whatChanged(i) {
   await safe(async () => {
-    const r = await api(`markers/${i}/nearby`);
-    const m = S.markers[i];
-    openModal(`<h3>Around “${esc(m.label)}”</h3><p class="muted">Within 2 seconds of the marker.</p>
-      <h4>New kinds of message</h4>${r.new_types.length ? r.new_types.map(t => `<div class="mono">${esc(t)} …</div>`).join("") : `<p class="muted small">None</p>`}
-      <h4>Messages that changed</h4>${r.changed.length ? r.changed.slice(0, 50).map(id => { const f = S.byId.get(id); return f ? `<div class="result" data-go="${id}"><span class="mono small">#${id} ${esc(f.hex.slice(0, 60))}</span><span class="score">${fmtTime(f.t_start)}</span></div>` : ""; }).join("") : `<p class="muted small">None — the display may have changed by itself, or the data is in a message that repeats unchanged.</p>`}
-      <div class="actions"><button class="ghost" data-close>Close</button></div>`);
-    $$("#modalCard [data-go]").forEach(el => el.onclick = () => { closeModal(); selectFrame(+el.dataset.go, true); });
+    const r = await api("markers", { label, t });
+    S.markers[r.index] = r.marker;
+    renderAll();
+    renderMarkers();
+    await whatChanged(r.index);
+    $("#eventSelect").focus();
   });
 }
 
@@ -621,9 +876,12 @@ async function whatChanged(i) {
 async function findValue(e) {
   if (e) e.preventDefault();
   const q = $("#findQ").value.trim();
-  if (!q) { $("#findResults").innerHTML = ""; return; }
+  const request = ++findRequest;
+  $("#findResults").replaceChildren();
+  if (!q) return;
   await safe(async () => {
     const r = await api(`search?q=${encodeURIComponent(q)}`);
+    if (request !== findRequest || $("#findQ").value.trim() !== q) return;
     if (!r.hits.length) { $("#findResults").innerHTML = `<p class="muted">Not found in ${S.frames.length} messages. Try a nearby value, or capture while the display shows it.</p>`; return; }
     $("#findResults").innerHTML = `<p class="muted small">${r.hits.length}${r.hits.length >= 500 ? "+" : ""} matches — best first (matches near a ★ marker rank higher)</p>` +
       r.hits.slice(0, 200).map(h => `<div class="result" data-go="${h.frame_id}" data-off="${h.offset}" data-len="${h.length}">
@@ -633,12 +891,18 @@ async function findValue(e) {
 }
 async function goHit(el) {
   const id = +el.dataset.go;
-  if (!S.byId.has(id)) { toast("That message is not loaded — use Load older"); return; }
+  const revision = frameRevision;
+  if (!S.byId.has(id)) {
+    const frame = await safe(() => api(`frames/${id}`));
+    if (!frame || revision !== frameRevision) return;
+    S.byId.set(id, frame);
+  }
   S.selected = id;
   $$(".frow.sel").forEach(r => r.classList.remove("sel"));
   const row = $(`.frow[data-id="${id}"]`);
   if (row) { row.classList.add("sel"); row.scrollIntoView({ block: "center", behavior: "smooth" }); S.follow = false; $("#follow").checked = false; }
-  await inspect(id, { hit: [+el.dataset.off, +el.dataset.len], force: true });
+  await inspect(id, { hit: [+el.dataset.off, +el.dataset.len] });
+  if (revision !== frameRevision || S.selected !== id) return;
   switchTab("inspect");
   setSel(+el.dataset.off, +el.dataset.off + +el.dataset.len - 1); showSelInfo();
 }
@@ -707,16 +971,27 @@ async function openProject() {
     const r = await api("projects/open", { name });
     S.protocol = r.protocol; $("#projectNew").value = "";
     toast(`Project “${name}” opened`, "ok");
-    await reloadFrames(); renderProtocol();
+    resetFrameReferences(); resetTrace(); applyStatus(r.status); await reloadFrames(); renderProtocol();
   });
 }
 async function loadSession() {
   const name = $("#sessionSel").value; if (!name) return;
-  await safe(async () => { await api("sessions/load", { name }); toast("Capture opened — you can analyse it offline", "ok"); await reloadFrames(); });
+  await safe(async () => {
+    // Drop the previous capture's actions before loading, so none of them can be picked
+    // (and then wiped) while the reopened capture is still on its way.
+    S.markers = []; resetTrace(); renderMarkers();
+    const st = await api("sessions/load", { name });
+    resetFrameReferences(); resetTrace(); applyStatus(st);
+    await reloadFrames();
+    toast("Capture opened — you can analyse it offline", "ok");
+  });
 }
 
 /* ---------------- composer + send ---------------- */
 async function setMode(mode) {
+  if (mode === "send" && (S.status.passive_tap || $("#source").value === "uart-tap")) {
+    toast("UART tap is receive-only", "err"); return;
+  }
   if (mode === "send" && !store("tl.sendChecked")) { sendChecklist(); return; }
   await safe(async () => {
     applyStatus(await api("mode", { mode }));
@@ -794,6 +1069,7 @@ async function verdict(ok) {
 async function replaySelected() {
   if (S.selected === null) { toast("Select a message to start replaying from"); return; }
   const idx = S.frames.findIndex(f => f.id === S.selected);
+  if (idx < 0) { toast("Load this frame in the traffic list before replaying", "err"); return; }
   const ch = S.frames[idx].channel;
   const ids = S.frames.slice(idx).filter(f => f.channel === ch).slice(0, 200).map(f => f.id);
   await safe(async () => { const r = await api("replay", { frame_ids: ids, keep_timing: true }); toast(`Replaying ${r.count} messages with original timing`, "ok"); });
@@ -821,7 +1097,7 @@ function switchTab(name) {
   $$(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   $$(".tab-body").forEach(b => b.classList.toggle("hidden", b.id !== "tab-" + name));
   if (name === "protocol" || name === "map") safe(renderProtocol);
-  if (name === "find") renderMarkers();
+  if (name === "events") renderMarkers();
 }
 function openModal(html) { $("#modalCard").innerHTML = html; $("#modal").classList.remove("hidden"); }
 function closeModal() { $("#modal").classList.add("hidden"); }
@@ -871,14 +1147,16 @@ function connect() {
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type === "status") applyStatus(m.status);
-    else if (m.type === "frames") { appendFrames(m.items); applyStatus({ ...S.status, frames: S.frames.length ? Math.max(S.status.frames, S.frames[S.frames.length - 1].id + 1) : 0 }); }
+    else if (m.type === "frames") { appendFrames(m.items); refreshTraceSoon(); applyStatus({ ...S.status, frames: S.frames.length ? Math.max(S.status.frames, S.frames[S.frames.length - 1].id + 1) : 0 }); }
     else if (m.type === "marker") {
-      S.markers.push(m.marker);
-      $("#rows").insertAdjacentHTML("beforeend", markerRow(m.marker, S.markers.length - 1));
-      if (S.follow) scrollBottom();
-      renderMarkers(); toast(`★ Marked: ${m.marker.label}`, "");
+      if (m.index === S.markers.length) S.markers.push(m.marker);
+      else S.markers[m.index] = m.marker;
+      renderAll(); renderMarkers();
     }
-    else if (m.type === "reframed") reloadFrames();
+    else if (m.type === "reframed") {
+      resetFrameReferences();
+      reloadFrames();
+    }
     else if (m.type === "error") toast(m.message, "err");
     else if (m.type === "progress" && m.message) toast(m.message);
     else if (m.type === "detect_progress" && $("#detBar")) {
@@ -904,6 +1182,7 @@ function startPolling() {
       if (st.frames > 0 && (last < 0 || st.frames - 1 > last)) {
         const r = await api(`frames?after=${last}&limit=2000`);
         appendFrames(r.items);
+        refreshTraceSoon();
       }
       applyStatus(st);
     } catch (e) { /* server gone: keep trying */ }
@@ -918,7 +1197,11 @@ function stopPolling() {
 
 /* ---------------- wire up ---------------- */
 function bind() {
-  $("#startBtn").onclick = toggleStart;
+  $("#startBtn").onclick = async () => {
+    const btn = $("#startBtn"); if (btn.disabled) return;
+    btn.disabled = true;
+    try { await toggleStart(); } finally { btn.disabled = false; }
+  };
   $("#detectBtn").onclick = detect;
   $$("#modeSeg button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
   $("#frameKind").onchange = () => renderFrameParams(S.status.rule);
@@ -944,6 +1227,8 @@ function bind() {
     const b = e.target.closest(".b"); const row = e.target.closest(".frow");
     if (b) highlightOffset(+b.dataset.off);
     if (row) selectFrame(+row.dataset.id);
+    const mark = e.target.closest("[data-marker]");
+    if (mark) whatChanged(+mark.dataset.marker);
   });
   document.addEventListener("mouseover", tipShow);
   document.addEventListener("scroll", () => $("#tooltip").classList.add("hidden"), true);
@@ -957,15 +1242,37 @@ function bind() {
   $("#copyHex").onclick = () => { const f = S.byId.get(S.selected); if (f) navigator.clipboard?.writeText(f.hex).then(() => toast("Copied")).catch(() => toast(f.hex)); };
   $("#editSend").onclick = editAndSend;
   $$(".tabs button").forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+  $("#settingsToggle").onclick = () => setSetupFolded(!$("#connection").classList.contains("capture-folded"));
   $("#markBtn").onclick = openMarker;
   $("#markerForm").onsubmit = addMarker;
-  $("#markerCancel").onclick = () => $("#markerPop").classList.add("hidden");
+  $("#scopeView").addEventListener("click", e => {
+    const b = e.target.closest("[data-scope-view]"); if (!b) return;
+    scopeView = b.dataset.scopeView;
+    store("tl.eventView", scopeView);
+    updateScopeView();
+  });
+  $("#eventSelect").onchange = e => e.target.value === "" ? resetTrace() : whatChanged(+e.target.value);
+  $("#eventWindow").onchange = () => { updateTraceAxis(); if (traceIndex !== null) whatChanged(traceIndex); };
+  $("#eventScope").addEventListener("click", e => {
+    const b = e.target.closest("[data-event-frame]"); if (!b) return;
+    safe(async () => {
+      const id = +b.dataset.eventFrame, current = traceRequest, marker = traceIndex;
+      if (!S.byId.has(id)) {
+        const f = await api(`frames/${id}`);
+        if (marker !== traceIndex || current !== traceRequest) return;
+        S.byId.set(id, f);
+      }
+      selectFrame(id, false);
+      if (matchMedia("(max-width: 960px)").matches) $("#sidePane").scrollIntoView({block:"nearest"});
+    });
+  });
+  $("#markerCancel").onclick = () => { $("#markerPop").classList.add("hidden"); $("#markBtn").focus(); };
   $("#findForm").onsubmit = findValue;
   $("#findResults").addEventListener("click", e => { const r = e.target.closest("[data-go]"); if (r) goHit(r); });
   $("#markerList").addEventListener("click", e => {
     const n = e.target.closest("[data-near]"); if (n) whatChanged(+n.dataset.near);
     const fm = e.target.closest("[data-findm]");
-    if (fm) { const m = S.markers[+fm.dataset.findm]; $("#findQ").value = (m.label.match(/-?\d+(?:[.,]\d+)?/) || [""])[0]; findValue(); }
+    if (fm) { const m = S.markers[+fm.dataset.findm]; $("#findQ").value = (m.label.match(/-?\d+(?:[.,]\d+)?/) || [""])[0]; switchTab("find"); findValue(); }
   });
   $("#mapForm").onsubmit = showMap;
   $("#findCs").onclick = findChecksum;
@@ -976,9 +1283,10 @@ function bind() {
   $("#repeatBtn").onclick = () => doSend(true);
   $("#stopSend").onclick = () => safe(async () => { applyStatus(await api("send/stop", {})); toast("Stopped sending"); });
   $("#replaySel").onclick = replaySelected;
+  $("#direction").onchange = renderAll;
   $("#wiringBtn").onclick = () => wiringGuide();
   $("#guideBtn").onclick = () => guide();
-  $("#hintGuide").onclick = () => guide(sourceKind($("#source").value) === "serial" ? "hw" : "demo");
+  $("#hintGuide").onclick = () => $("#source").value === "uart-tap" ? wiringGuide("tap") : guide(sourceKind($("#source").value) === "serial" ? "hw" : "demo");
   $("#laScan").onclick = laScan;
   $("#laProto").onchange = renderLaPins;
   $("#laFile").onchange = renderLaPins;
@@ -1008,6 +1316,12 @@ function bind() {
 
 /* ---------------- start body per source ---------------- */
 function startBody(src) {
+  if (src === "uart-tap") {
+    const a = $("#tapController").value, b = $("#tapDisplay").value;
+    if (!a || !b) throw new Error("Select the controller and display COM ports");
+    if (a.toLowerCase() === b.toLowerCase()) throw new Error("Choose different COM ports for the two TX lines");
+    return { source: src, config: currentConfig(a), config2: currentConfig(b), link: "ttl" };
+  }
   if (src === "simulator" || src === "sim-modbus" || src === "sim-can") return { source: src };
   if (src.startsWith("sim-la:")) return { source: "sim-la", opts: { protocol: src.split(":")[1] } };
   if (src === "la-device" || src === "la-file") {
@@ -1166,7 +1480,16 @@ function showReplies(replies) {
 
 /* ---------------- wiring guides ---------------- */
 const GUIDES = {
-  ttl: ["TTL UART (USB-to-TTL adapter)", `<div class="warn">Set the adapter's jumper to the board's voltage (3.3 V or 5 V).</div>
+  tap: ["Two-way UART tap (receive-only)", `<div class="warn">For a confirmed low-voltage, common-ground logic-level UART only. Verify both RX ratings and the ground reference first. Do not connect these adapters to RS-232, RS-485, floating/high-energy or mains-referenced circuits. Use appropriately isolated instrumentation where required.</div>
+  <p>With the equipment safely powered down for wiring, keep the original controller and display connected. Use two voltage-compatible USB-UART adapters as listeners only.</p>
+  <pre>Controller TX ──┬──► Display RX
+               └──► Adapter A RX
+Display TX ─────┬──► Controller RX
+                └──► Adapter B RX
+Verified signal reference ──► both adapter GNDs</pre>
+  <p>Leave both adapter TX, VCC, DTR and RTS pins disconnected. A jumper may change only the power output, not the RX input rating. Use the actual baud rate, data bits, parity and stop bits.</p>
+  <p>Mark a display action, then open its event window to inspect both streams. For exact wire timing, use a two-channel logic analyzer with a common sample clock and suitable inputs.</p>`],
+  ttl: ["TTL UART (USB-to-TTL adapter)", `<div class="warn">Verify the UART signal voltage, adapter input rating and safe common reference first. Do not assume a supply jumper changes the RX rating.</div>
 <b>Listen</b> (Sniff mode):<pre>Controller TX ──┬──────► Display RX
                 └──────► Adapter RX
 Controller GND ────────► Adapter GND
@@ -1210,7 +1533,7 @@ GND:  pin 3 (or any GND) ──► target GND</pre>
 function wiringGuide(key) {
   const src = $("#source").value, kind = sourceKind(src);
   key = key || (kind === "can" || src === "sim-can" ? "can" : kind.startsWith("la") || src.startsWith("sim-la") ? "la" :
-    src === "sim-modbus" ? "rs485" : kind === "serial" ? $("#link").value : "ttl");
+    kind === "tap" ? "tap" : src === "sim-modbus" ? "rs485" : kind === "serial" ? $("#link").value : "ttl");
   const [title, html] = GUIDES[key];
   openModal(`<div class="guide"><h3>${title}</h3>${html}</div>
     <div class="actions wrap">${Object.keys(GUIDES).map(k => `<button class="ghost tiny" data-g="${k}">${GUIDES[k][0].split(" (")[0]}</button>`).join("")}<button class="primary" data-close>Got it</button></div>`);

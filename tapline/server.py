@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import math
+from heapq import nsmallest
 import json
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,7 +26,7 @@ from .diff import diff_frames, variability
 from .engine import Engine, EngineError, SendNotAllowed, parse_hex
 from .pico import PicoError
 from .framing import ModbusRule, guess_framing, rule_from_json, rule_to_json
-from .model import SLAVE, SerialConfig, is_sent
+from .model import CTRL_TO_DISP, DISP_TO_CTRL, SLAVE, SerialConfig, is_sent
 from .project import Project
 from .search import find_value, near_marker
 from .sources.serial_source import list_ports, read_window
@@ -70,6 +72,7 @@ def is_local_request(headers) -> str | None:
 
 def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
     engine = Engine(Project.open_or_create(project, base=base))
+    capture_lock = asyncio.Lock()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -160,14 +163,16 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
         src = d.get("source", "simulator")
         cfg = SerialConfig.from_json(d["config"]) if d.get("config") else None
         cfg2 = SerialConfig.from_json(d["config2"]) if d.get("config2") else None
-        await engine.start(src, cfg, cfg2, speed=float(d.get("speed", 1.0)), link=d.get("link", "ttl"),
-                           opts=d.get("opts") or {})
-        return status()
+        async with capture_lock:
+            await engine.start(src, cfg, cfg2, speed=float(d.get("speed", 1.0)), link=d.get("link", "ttl"),
+                               opts=d.get("opts") or {})
+            return status()
 
     @app.post("/api/stop")
     async def stop():
-        await engine.stop()
-        return status()
+        async with capture_lock:
+            await engine.stop()
+            return status()
 
     @app.post("/api/detect")
     async def detect(req: Request):
@@ -211,6 +216,13 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
             sel = fr[-limit:]
         return {"items": [frame_json(f) for f in sel], "total": len(fr)}
 
+    @app.get("/api/frames/{fid}")
+    async def get_frame(fid: int):
+        try:
+            return frame_json(engine.frame(fid))
+        except EngineError as exc:
+            raise NotFound("Frame not found") from exc
+
     @app.api_route("/api/framing", methods=["POST", "PUT"])
     async def set_framing(req: Request):
         d = await body(req)
@@ -235,9 +247,26 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
 
     @app.get("/api/markers/{i}/nearby")
     async def nearby(i: int, window: float = 2.0):
+        if not math.isfinite(window) or not 0.05 <= window <= 30:
+            raise ValueError("Choose an event window from 0.05 to 30 seconds")
         if not 0 <= i < len(engine.markers):
             raise NotFound("No such marker")
-        return near_marker(engine.frames, engine.markers[i], window)
+        mark = engine.markers[i]
+        directions = []
+        for channel in (DISP_TO_CTRL, CTRL_TO_DISP):
+            total = 0
+            def in_window():
+                nonlocal total
+                for frame in engine.frames:
+                    if frame.channel == channel and abs(frame.t_start - mark.t) <= window:
+                        total += 1
+                        yield frame
+            closest = nsmallest(12, in_window(), key=lambda f: (abs(f.t_start - mark.t), f.id))
+            directions.append({"channel": channel, "count": total, "frames": [
+                {"id": f.id, "delta_ms": round((f.t_start - mark.t) * 1000, 1),
+                 "hex": f.data[:32].hex(" ").upper(), "length": len(f.data)}
+                for f in sorted(closest, key=lambda f: (f.t_start, f.id))]})
+        return {**near_marker(engine.frames, mark, window), "directions": directions, "window_s": window}
 
     @app.get("/api/search")
     async def search(q: str = "", window: float = 2.0):
@@ -377,8 +406,10 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
     # -- sending ---------------------------------------------------------------------
     @app.post("/api/mode")
     async def mode(req: Request):
-        engine.set_mode((await body(req)).get("mode", ""))
-        return status()
+        d = await body(req)
+        async with capture_lock:
+            engine.set_mode(d.get("mode", ""))
+            return status()
 
     @app.post("/api/send")
     async def send(req: Request):
@@ -513,8 +544,9 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
     @app.post("/api/projects/open")
     async def open_project(req: Request):
         d = await body(req)
-        await engine.open_project(Project.open_or_create(d.get("name", ""), base=app.state.base))
-        return {"status": status(), "protocol": engine.protocol.to_json()}
+        async with capture_lock:
+            await engine.open_project(Project.open_or_create(d.get("name", ""), base=app.state.base))
+            return {"status": status(), "protocol": engine.protocol.to_json()}
 
     @app.get("/api/sessions")
     async def sessions():
@@ -522,12 +554,14 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
 
     @app.post("/api/sessions/load")
     async def load_session(req: Request):
-        await engine.stop()
-        try:
-            engine.load_session((await body(req)).get("name", ""))
-        except FileNotFoundError:
-            raise NotFound("Session not found")
-        return status()
+        d = await body(req)
+        async with capture_lock:
+            await engine.stop()
+            try:
+                engine.load_session(d.get("name", ""))
+            except FileNotFoundError as exc:
+                raise NotFound("Session not found") from exc
+            return status()
 
     # -- export ------------------------------------------------------------------------
     @app.get("/api/export/frames.csv")
