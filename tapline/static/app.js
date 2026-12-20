@@ -491,12 +491,19 @@ async function inspect(id, opts = {}) {
   updateWireInspector(f);
   S.selRange = null; S.hitCells = opts.hit || null;
   $("#fieldForm").classList.add("hidden"); $("#selInfo").classList.add("hidden"); $("#diffBox").classList.add("hidden");
+  // Draw this message's bytes together with its heading, so the two never disagree while the
+  // decode request is in flight; named-field highlights are added once it answers.
+  const drawCells = fieldCells => {
+    $("#cells").innerHTML = bytes.map((b, i) => `<div class="cell${fieldCells.has(i) ? " fld" : ""}${S.hitCells && i >= S.hitCells[0] && i < S.hitCells[0] + S.hitCells[1] ? " hit" : ""}" data-i="${i}"><span class="i">${i}</span><span class="v">${b.toString(16).toUpperCase().padStart(2, "0")}</span></div>`).join("");
+  };
+  drawCells(new Set());
+  $("#inspBadges").innerHTML = ""; $("#decoded").innerHTML = "";
   let dec = { values: {}, fields: [], type: null, checksum_ok: null };
   try { dec = await api("protocol/decode", { frame_id: id }); } catch (e) { /* frame may be gone after reframe */ }
   if (S.selected !== id || S.byId.get(id) !== f) return;
   const fieldCells = new Set();
   dec.fields.forEach(fl => { const n = fieldSize(fl.type); for (let i = 0; i < n; i++) fieldCells.add(fl.offset + i); });
-  $("#cells").innerHTML = bytes.map((b, i) => `<div class="cell${fieldCells.has(i) ? " fld" : ""}${S.hitCells && i >= S.hitCells[0] && i < S.hitCells[0] + S.hitCells[1] ? " hit" : ""}" data-i="${i}"><span class="i">${i}</span><span class="v">${b.toString(16).toUpperCase().padStart(2, "0")}</span></div>`).join("");
+  if (fieldCells.size) drawCells(fieldCells);
   let badges = "";
   if (dec.type) badges += `<span class="badge info">${esc(dec.type)}</span>`;
   if (dec.checksum_ok === true) badges += `<span class="badge ok">checksum ✓</span>`;
@@ -736,6 +743,7 @@ function updateTraceAxis() {
 function resetTrace() {
   ++traceRequest;
   traceIndex = null;
+  ++traceRequest;  // a nearby-frames answer still on its way must not repaint the cleared view
   traceSignature = "";
   wireFrames = [];
   updateScopeTitle();
@@ -969,6 +977,9 @@ async function openProject() {
 async function loadSession() {
   const name = $("#sessionSel").value; if (!name) return;
   await safe(async () => {
+    // Drop the previous capture's actions before loading, so none of them can be picked
+    // (and then wiped) while the reopened capture is still on its way.
+    S.markers = []; resetTrace(); renderMarkers();
     const st = await api("sessions/load", { name });
     resetFrameReferences(); resetTrace(); applyStatus(st);
     await reloadFrames();
