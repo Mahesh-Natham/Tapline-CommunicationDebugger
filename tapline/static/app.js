@@ -368,7 +368,7 @@ function frameRow(f, fresh) {
   const flags = (f.flags || []).map(x => `<span class="flag">${esc(x)}</span>`).join("");
   return `<div class="frow${S.selected === f.id ? " sel" : ""}${fresh ? " new" : ""}" data-id="${f.id}">
     <span class="t">${fmtTime(f.t_start)}</span><span class="chan ${chanClass(f.channel)}">${esc(chanLabel(f.channel))}</span>
-    <span class="body">${f.type ? `<span class="tname">${esc(f.type)}</span>` : ""}${f.modbus ? `<span class="mb" title="${esc(f.modbus.summary)}">${esc(f.modbus.summary)}</span>` : ""}${flags}<span class="hex">${shown}${more}</span></span></div>`;
+    <span class="body">${f.type ? `<span class="tname">${esc(f.type)}</span>` : ""}${f.modbus ? `<span class="mb" title="${esc(f.modbus.summary)}">${esc(f.modbus.summary)}</span>` : ""}${f.dwin ? `<span class="mb" title="${esc(f.dwin.summary)}">${esc(f.dwin.summary)}</span>` : ""}${flags}<span class="hex">${shown}${more}</span></span></div>`;
 }
 function markerRow(m, i) {
   return `<div class="mrow" data-marker="${i}"><span>★</span><span class="t">${fmtTime(m.t)}</span><span>${esc(m.label)}</span></div>`;
@@ -511,6 +511,11 @@ async function inspect(id, opts = {}) {
   (f.flags || []).forEach(x => badges += `<span class="badge bad">${esc(x)}</span>`);
   $("#inspBadges").innerHTML = badges;
   renderDecoded(dec);
+  if (f.dwin) {
+    const d = f.dwin, kinds = { write: "controller writes", request: "controller asks", report: "display sends", ack: "display confirms" };
+    $("#decoded").insertAdjacentHTML("afterbegin", `<div class="card"><div class="card-title">DWIN · ${kinds[d.kind]}</div><div>${esc(d.summary)}${d.crc ? " · CRC ✓" : ""}</div>
+      ${d.values ? `<table class="kv">${d.values.slice(0, 40).map((v, i) => `<tr><td>${d.space === "var" ? "0x" + (d.addr + i).toString(16).toUpperCase().padStart(4, "0") : "byte " + i}</td><td class="v">${v}</td></tr>`).join("")}</table>` : ""}</div>`);
+  }
   if (f.modbus) {
     const m = f.modbus, regs = m.registers || m.coils || m.bits;
     $("#decoded").insertAdjacentHTML("afterbegin", `<div class="card"><div class="card-title">Modbus ${esc(m.kind)}</div><div>${esc(m.summary)}</div>
@@ -1092,12 +1097,48 @@ async function detect() {
   } catch (e) { $("#detLabel").textContent = e.message; }
 }
 
+/* ---------------- DWIN display variables ---------------- */
+async function renderDwin() {
+  if ($("#tab-dwin").classList.contains("hidden") || $("#dwinOut").contains(document.activeElement)) return;
+  const r = await api("dwin");
+  if ($("#dwinOut").contains(document.activeElement)) return;  // started typing a name meanwhile
+  $("#dwinFraming").classList.toggle("hidden", r.framed);
+  $("#dwinState").textContent = !r.total ? "No messages yet. Start a capture."
+    : !r.decoded ? `None of the ${r.total} messages look like DWIN (5A A5 …). ${r.framed ? "Check the baud rate, or that RX is on the right wire." : "Press Split as DWIN messages first."}`
+    : `${r.decoded} of ${r.total} messages understood · ${r.acks} confirmations · CRC ${r.crc ? "used" : "not used"}${r.pages.length ? ` · last page ${r.pages[r.pages.length - 1].page}` : ""}`;
+  $("#dwinOut").innerHTML = r.rows.map(v => {
+    const flow = [v.write && `written ${v.write}×`, v.request && `asked ${v.request}×`, v.report && `display sent ${v.report}×`].filter(Boolean).join(" · ");
+    const vals = v.text ? `"${v.text}"` : v.values ? v.values.slice(0, 8).join(", ") + (v.values.length > 8 ? " …" : "") : "not seen";
+    return `<div class="dwrow"><button type="button" class="ghost tiny mono" data-dwin-frame="${v.last_id}" title="Show the latest message">${esc(v.label)}</button>
+      <input data-dwin-name data-space="${v.space}" data-addr="${v.addr}" value="${esc(v.name)}" placeholder="${esc(v.system || "name…")}" maxlength="80" aria-label="Name for ${esc(v.label)}">
+      <b class="mono" title="${esc(v.distinct.join("  |  "))}">${esc(vals)}</b>
+      <span class="muted">${flow}${v.changes ? ` · changed ${v.changes}×` : ""}</span></div>`;
+  }).join("");
+}
+function wireDwin() {
+  $("#dwinFraming").onclick = async () => {
+    await applyFraming({ kind: "length", header: "5A A5", len_offset: 2, len_size: 1, len_adjust: 0 });
+    safe(renderDwin);
+  };
+  $("#dwinOut").onclick = e => {
+    const b = e.target.closest("[data-dwin-frame]");
+    if (b && S.byId.has(+b.dataset.dwinFrame)) { selectFrame(+b.dataset.dwinFrame, true); switchTab("inspect"); }
+  };
+  $("#dwinOut").onchange = e => {
+    const i = e.target.closest("[data-dwin-name]");
+    if (i) safe(() => api("dwin/name", { space: i.dataset.space, addr: +i.dataset.addr, name: i.value }));
+  };
+  $("#dwinOut").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
+  setInterval(() => renderDwin().catch(() => {}), 1500);
+}
+
 /* ---------------- tabs, modal, tooltip ---------------- */
 function switchTab(name) {
   $$(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   $$(".tab-body").forEach(b => b.classList.toggle("hidden", b.id !== "tab-" + name));
   if (name === "protocol" || name === "map") safe(renderProtocol);
   if (name === "events") renderMarkers();
+  if (name === "dwin") safe(renderDwin);
 }
 function openModal(html) { $("#modalCard").innerHTML = html; $("#modal").classList.remove("hidden"); }
 function closeModal() { $("#modal").classList.add("hidden"); }
@@ -1242,6 +1283,7 @@ function bind() {
   $("#copyHex").onclick = () => { const f = S.byId.get(S.selected); if (f) navigator.clipboard?.writeText(f.hex).then(() => toast("Copied")).catch(() => toast(f.hex)); };
   $("#editSend").onclick = editAndSend;
   $$(".tabs button").forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+  wireDwin();
   $("#settingsToggle").onclick = () => setSetupFolded(!$("#connection").classList.contains("capture-folded"));
   $("#markBtn").onclick = openMarker;
   $("#markerForm").onsubmit = addMarker;

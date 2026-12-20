@@ -211,6 +211,7 @@
       <button data-tab="find" data-tour="find">Find value</button>
       <button data-tab="map">Byte map</button>
       <button data-tab="checksum">Checksum</button>
+      <button data-tab="dwin">DWIN</button>
       <button data-tab="protocol">Protocol</button>
       <button data-tab="compose" data-tour="compose">Composer</button>
     </nav>
@@ -282,6 +283,15 @@
       <p class="muted">Many protocols end with a checksum byte. Tapline tries sum, XOR and common CRCs on every message.</p>
       <div class="row-inline"><button class="primary" id="findCs">Find checksum</button><span id="csCurrent" class="muted"></span></div>
       <div id="csOut"></div>
+    </div>
+
+    <div class="tab-body hidden" id="tab-dwin">
+      <h2 class="section-title">DWIN variables</h2>
+      <p class="muted">Every variable address seen on the line. Name the ones you recognise; names are saved with the project.</p>
+      <div class="row-inline"><button class="primary tiny" id="dwinFraming">Split as DWIN messages</button>
+        <a class="btn ghost tiny" href="api/export/dwin.csv" download>Save table (CSV)</a></div>
+      <p id="dwinState" class="muted small" role="status"></p>
+      <div id="dwinOut"></div>
     </div>
 
     <div class="tab-body hidden" id="tab-protocol">

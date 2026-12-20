@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from collections import OrderedDict
 
-from . import protocol as P
+from . import dwin, protocol as P
 from .diff import variability
 from .framing import rule_to_json
 from .model import Frame, is_sent
@@ -110,6 +110,20 @@ def build_report(engine) -> str:
         for f in after:
             w(f"  after   +{f.t_start - t0:9.3f}  {f.channel:<14} {f.hex()}")
         w("```")
+        w("")
+
+    # -- DWIN variables ---------------------------------------------------------------------------
+    dw = dwin.Table().update(frames).to_json(dwin.load_names(engine.project.root if engine.project else None))
+    if dw["rows"]:
+        w("## DWIN variables")
+        w("")
+        w(f"{dw['decoded']} of {dw['total']} messages are valid DWIN messages (5A A5 …). The controller writes with "
+          "82 and asks with 83; a display message with 83 is either an answer or a touch, they look the same.")
+        w("")
+        w("| Address | Name | Written | Asked | Sent by display | Changes | Last values | Text |\n|---|---|---|---|---|---|---|---|")
+        for r in dw["rows"]:
+            w(f"| {r['label']} | {_cell(r['name'] or r['system'] or '')} | {r['write']} | {r['request']} | {r['report']} "
+              f"| {r['changes']} | {' '.join(map(str, (r['values'] or [])[:12]))} | {_cell(r['text'] or '')} |")
         w("")
 
     # -- message kinds -------------------------------------------------------------------------

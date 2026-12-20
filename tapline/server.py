@@ -18,7 +18,7 @@ import base64
 import binascii
 
 from .ai_export import build_report
-from . import autodetect, la_sim, modbus, protocol as P
+from . import autodetect, dwin, la_sim, modbus, protocol as P
 from .sources import can_source, sigrok
 from .sources.base import SourceError
 from .checksums import ChecksumSpec, check, find_checksums
@@ -130,7 +130,19 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
         mb = modbus_of(f)
         if mb:
             d["modbus"] = mb
+        else:
+            dw = dwin.decode(f.data)
+            if dw:
+                d["dwin"] = dw
         return d
+
+    dwin_table = dwin.Table()
+
+    def dwin_json():
+        root = engine.project.root if engine.project else None
+        rule = rule_to_json(engine.rule)
+        return {**dwin_table.update(engine.frames).to_json(dwin.load_names(root)),
+                "framed": all(rule.get(k) == v for k, v in dwin.FRAMING.items())}
 
     async def body(req: Request) -> dict:
         try:
@@ -576,6 +588,32 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
                         " ".join(sorted(f.flags)), json.dumps(dec, ensure_ascii=False) if dec else ""])
         return Response(buf.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": 'attachment; filename="tapline-frames.csv"'})
+
+    # -- DWIN displays -------------------------------------------------------------
+    @app.get("/api/dwin")
+    async def dwin_variables():
+        return dwin_json()
+
+    @app.post("/api/dwin/name")
+    async def dwin_name(req: Request):
+        d = await body(req)
+        if not engine.project:
+            raise ValueError("Open a project first")
+        dwin.save_name(engine.project.root, str(d.get("space", "var")), int(d.get("addr", -1)), d.get("name") or "")
+        return {"ok": True}
+
+    @app.get("/api/export/dwin.csv")
+    async def export_dwin():
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["address", "name", "system use", "written by controller", "asked by controller",
+                    "sent by display", "changes", "size", "last values", "text", "last bytes", "values seen"])
+        for r in dwin_json()["rows"]:
+            w.writerow([r["label"], r["name"], r["system"] or "", r["write"], r["request"], r["report"], r["changes"],
+                        r["size"], " ".join(map(str, r["values"] or [])), r["text"] or "", r["data"] or "",
+                        " | ".join(r["distinct"]) + (" | ..." if r["more"] else "")])
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="tapline-dwin-variables.csv"'})
 
     @app.get("/api/export/ai.md")
     async def export_ai():
