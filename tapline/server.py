@@ -165,6 +165,27 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
     async def ports():
         return {"ports": await asyncio.to_thread(list_ports)}
 
+    @app.post("/api/ports/check")
+    async def ports_check(req: Request):
+        """Listen on every adapter at once (never transmits) and report what each one hears."""
+        d = await body(req)
+        seconds = min(10.0, max(1.0, float(d.get("seconds", 4))))
+        base = SerialConfig.from_json({"port": "", **(d.get("config") or {})})
+        ports = [p["device"] for p in await asyncio.to_thread(list_ports)]
+        busy = {s.cfg.port for s in engine.sources if getattr(s, "cfg", None)} if engine.running else set()
+
+        async def one(port):
+            if port in busy:
+                return {"port": port, "verdict": "busy"}
+            cfg = SerialConfig(port, base.baud, base.bytesize, base.parity, base.stopbits)
+            try:
+                data, _ = await read_window(cfg, seconds, min_bytes=1 << 30, max_s=seconds)
+            except Exception as e:  # port vanished, access denied, ...
+                return {"port": port, "verdict": "error", "error": str(e)}
+            return {"port": port, **dwin.line_report(data)}
+
+        return {"seconds": seconds, "config": base.label(), "ports": list(await asyncio.gather(*map(one, ports)))}
+
     @app.get("/api/options")
     async def options():
         return {"bauds": autodetect.BAUDS, "formats": autodetect.FORMATS, "bytesize": [5, 6, 7, 8],

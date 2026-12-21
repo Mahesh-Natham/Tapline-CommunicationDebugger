@@ -166,3 +166,27 @@ def test_button_names_are_saved_per_code(tmp_path):
     assert D.load_names(tmp_path) == {"var:1000": "Button", "var:1000=2C01": "Log Data"}
     with pytest.raises(ValueError):
         D.save_name(tmp_path, "var", 0x1000, "x", "zz")
+
+
+def test_line_report_tells_which_side_is_on_the_wire():
+    assert D.line_report(b"")["verdict"] == "quiet"
+    assert D.line_report(h(WRITE) + h(TEXT))["verdict"] == "controller"
+    assert D.line_report(h(TOUCH))["verdict"] == "display"
+    assert D.line_report(bytes(range(0, 250, 7)))["verdict"] == "not_dwin"
+
+
+def test_port_check_listens_on_every_adapter(tmp_path, monkeypatch):
+    import tapline.server as srv
+    lines = {"COM10": h(TOUCH), "COM11": h(WRITE) * 3}
+    monkeypatch.setattr(srv, "list_ports", lambda: [{"device": p} for p in lines] + [{"device": "COM9"}])
+
+    async def fake_read(cfg, seconds, min_bytes=64, max_s=1.5):
+        if cfg.port == "COM9":
+            raise OSError("Access is denied")
+        assert cfg.baud == 9600 and max_s == seconds
+        return lines[cfg.port], 0
+    monkeypatch.setattr(srv, "read_window", fake_read)
+    with TestClient(create_app(project="Bench", base=tmp_path), base_url="http://127.0.0.1:8765") as c:
+        r = c.post("/api/ports/check", json={"seconds": 2, "config": {"baud": 9600}}).json()
+    got = {p["port"]: p["verdict"] for p in r["ports"]}
+    assert got == {"COM10": "display", "COM11": "controller", "COM9": "error"} and r["config"] == "9600 8N1"

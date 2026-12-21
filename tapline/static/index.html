@@ -67,6 +67,7 @@
     <label class="field only-can"><span>Interface</span><select id="canIf"></select></label>
     <label class="field only-can"><span>Channel</span><input id="canCh" placeholder="COM6 · can0 · PCAN_USBBUS1" style="width:170px"></label>
     <label class="field only-can"><span>Bitrate</span><select id="canRate"></select></label>
+    <button class="ghost tiny only-tap only-serial" id="checkPorts" title="Listen on every adapter for a few seconds and tell which line each one is on">Check ports</button>
     <button class="ghost tiny" id="wiringBtn" title="How to connect this kind of link">Wiring</button>
   </div>
 
@@ -169,6 +170,8 @@
       <select id="viewMode" class="viewmode" title="How to show the bytes" aria-label="Show bytes as">
         <option value="hex">Hex</option><option value="ascii">ASCII</option><option value="both">Hex + ASCII</option>
         <option value="dec">Decimal</option><option value="bin">Binary</option></select>
+      <select id="layoutMode" class="viewmode" title="One list, or one column per direction" aria-label="Layout">
+        <option value="one">One list</option><option value="split">Side by side</option></select>
       <label class="toggle" title="Keep the newest message in view"><input type="checkbox" id="follow" checked> Follow</label>
     </div>
     <div class="capture-lanes" aria-label="Traffic controls">
@@ -202,6 +205,7 @@
         <p class="muted">Start the UART display demo, or select UART tap to listen to both transmit lines.</p>
       </div>
     </div>
+    <div id="splitView" class="split-view hidden" aria-label="Traffic, one column per direction"></div>
   </section>
 
   <section id="sidePane" class="pane">

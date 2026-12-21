@@ -81,6 +81,7 @@ async function loadPorts() {
   S.ports = r.ports;
   const prev = $("#source").value || store("tl.source") || "simulator";
   const ports = r.ports.map(p => [p.device, portLabel(p)]);
+  S.portCount = r.ports.length;
   $("#source").innerHTML = optgroup("Display diagnostics", [["uart-tap", "UART tap · two adapters"]]) +
     optgroup("Try without hardware", DEMOS) +
     optgroup("Serial ports (USB-TTL, RS-232, RS-485)", ports.length ? ports : [["", "No serial ports found — plug in an adapter, press ↻"]]) +
@@ -138,6 +139,7 @@ function sourceHint(v, kind) {
   if (kind === "tap") return "Passive TTL UART · one adapter per TX line. Leave adapter TX, power and handshake pins disconnected. <b>Check Wiring first.</b>";
   if (kind === "demo") return "<b>Demo</b>: simulated traffic, no adapter needed. Select <b>UART tap</b> to capture both directions on real hardware.";
   if (kind === "serial" && !v) return "<b>No adapter found.</b> Plug in your USB-TTL, wait 3 s, press <b>↻</b>. Windows: check Device Manager → Ports (COM &amp; LPT); you may need the CH340 or CP210x driver.";
+  if (kind === "serial" && S.portCount >= 2) return "<b>Two adapters are connected.</b> To record both directions at once, choose <b>UART tap · two adapters</b> in Source. <b>Check ports</b> tells which line each adapter is on.";
   if (kind === "serial") return "Adapter selected: set <b>Baud / Data / Parity / Stop</b> above, or press <b>✨ Detect</b> while the board is running. Then <b>Start capture</b>.";
   if (kind === "ladev") return "Press <b>Scan</b> to find your logic analyzer, choose the protocol and pins, then <b>Start capture</b>.";
   if (kind === "lafile") return "Pick a saved <b>.sr</b> capture (or Import one), choose the protocol, then <b>Start capture</b>.";
@@ -254,6 +256,8 @@ function applyStatus(st) {
     : "";
   updateTapControls();
   updateScopeView();
+  if (tapping && !previouslyTapping && !store("tl.layout")) setLayout("split");
+  if (S.layout === "split") splitSoon();
   const counts = st.rx_by_channel || {};
   const directional = st.passive_tap || "ctrl→disp" in counts || "disp→ctrl" in counts;
   $("#lineStats").classList.toggle("hidden", !directional);
@@ -398,6 +402,7 @@ function renderAll() {
   const firstT = list.length ? list[0].t_start : -Infinity;
   for (; mi < markers.length; mi++) if (markers[mi].m.t >= firstT) html += markerRow(markers[mi].m, markers[mi].i);
   $("#rows").innerHTML = html;
+  if (S.layout === "split") renderSplit();
   $("#empty").classList.toggle("hidden", S.frames.length > 0 || S.markers.length > 0);
   $("#loadOlder").classList.toggle("hidden", !(start > 0 || S.oldestLoaded > 0));
   if (S.follow) scrollBottom();
@@ -416,6 +421,7 @@ function appendFrames(items) {
     S.oldestLoaded = S.frames[0].id;
   }
   if (S.windowEnd !== null) return;  // browsing older messages: keep the view still
+  if (S.layout === "split") splitSoon();
   if (html) rows.insertAdjacentHTML("beforeend", html);
   while (rows.children.length > MAX_ROWS) rows.firstElementChild.remove();
   if (rows.querySelector(".frow")?.dataset.id > 0) $("#loadOlder").classList.remove("hidden");
@@ -455,8 +461,10 @@ function selectFrame(id, scroll) {
   if (traceIndex !== null) paintWirePackets();
   $$("#eventScope [data-event-frame]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.eventFrame === id)));
   $$(".frow.sel").forEach(r => r.classList.remove("sel"));
-  const row = $(`.frow[data-id="${id}"]`);
-  if (row) { row.classList.add("sel"); if (scroll) row.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  const rows = $$(`.frow[data-id="${id}"]`);
+  rows.forEach(r => r.classList.add("sel"));
+  const row = rows.find(r => r.offsetParent);
+  if (row && scroll) row.scrollIntoView({ block: "center", behavior: "smooth" });
   inspect(id);
   switchTab("inspect");
 }
@@ -1097,6 +1105,120 @@ async function detect() {
   } catch (e) { $("#detLabel").textContent = e.message; }
 }
 
+/* ---------------- side by side: one column per direction ---------------- */
+const SPLIT_ROWS = 600;
+const LANES = [["ctrl→disp", "Controller → Display", "controller", "c2d"], ["disp→ctrl", "Display → Controller", "display", "d2c"]];
+function setLayout(mode, remember) {
+  S.layout = mode === "split" ? "split" : "one";
+  if (remember) store("tl.layout", S.layout);
+  $("#layoutMode").value = S.layout;
+  $("#framesPane").classList.toggle("split", S.layout === "split");
+  $("#splitView").classList.toggle("hidden", S.layout !== "split");
+  $("#direction").disabled = S.layout === "split";
+  if (S.layout === "split") renderSplit(); else renderAll();
+}
+let splitTimer = null;
+function splitSoon() { if (!splitTimer) splitTimer = setTimeout(() => { splitTimer = null; renderSplit(); }, 250); }
+function laneHead(ch, name, side, cls, frames) {
+  const st = S.status || {}, bytes = (st.rx_by_channel || {})[ch] || 0;
+  const port = (st.tap_ports || {})[side] || "";
+  const last = frames.length ? frames[frames.length - 1].t_start : null;
+  const age = last === null ? null : Date.now() / 1000 - last;
+  const live = st.running && age !== null && age < 3;
+  const state = !st.running && !frames.length ? "not recording" : !bytes && !frames.length ? "no data yet"
+    : live ? "receiving" : age !== null ? `quiet for ${age < 120 ? Math.round(age) + " s" : Math.round(age / 60) + " min"}` : "";
+  return `<div class="lane-head ${cls}"><b>${esc(name)}</b><span class="mono">${esc(port)}</span>
+    <span class="lane-state${live ? " live" : ""}">${esc(state)}</span><span class="mono">${bytes.toLocaleString()} B · ${frames.length.toLocaleString()} msg</span></div>`;
+}
+function renderSplit() {
+  const view = $("#splitView");
+  if (!view || S.layout !== "split") return;
+  const keep = {}, follow = S.follow;
+  $$("#splitView .lane-rows").forEach(el => keep[el.dataset.ch] = el.scrollTop);
+  const text = $("#filter").value.trim().toLowerCase();
+  const markers = S.markers.map((m, i) => ({ m, i })).sort((a, b) => a.m.t - b.m.t);
+  const others = [...new Set(S.frames.map(f => f.channel))].filter(c => !LANES.some(l => l[0] === c));
+  const lanes = LANES.concat(others.map(c => [c, chanLabel(c), "", chanClass(c)]));
+  view.style.setProperty("--lanes", lanes.length);
+  view.innerHTML = lanes.map(([ch, name, side, cls]) => {
+    const all = S.frames.filter(f => f.channel === ch && (!text || passesFilter(f)));
+    const list = all.slice(-SPLIT_ROWS);
+    let html = "", mi = 0;
+    const firstT = list.length ? list[0].t_start : -Infinity;
+    while (mi < markers.length && markers[mi].m.t < firstT) mi++;
+    for (const f of list) {
+      while (mi < markers.length && markers[mi].m.t <= f.t_start) { html += markerRow(markers[mi].m, markers[mi].i); mi++; }
+      html += frameRow(f);
+    }
+    for (; mi < markers.length; mi++) html += markerRow(markers[mi].m, markers[mi].i);
+    const empty = all.length ? "" : `<p class="lane-empty">${ch === "disp→ctrl" ? "Nothing yet. The display only talks when it is touched or asked: touch a button." : "Nothing yet."}</p>`;
+    return `<section class="lane-col">${laneHead(ch, name, side, cls, all)}<div class="lane-rows" data-ch="${esc(ch)}">${html}${empty}</div></section>`;
+  }).join("");
+  $$("#splitView .lane-rows").forEach(el => { el.scrollTop = follow ? el.scrollHeight : keep[el.dataset.ch] ?? el.scrollHeight; });
+  if (S.selected !== null) $$(`#splitView .frow[data-id="${S.selected}"]`).forEach(r => r.classList.add("sel"));
+}
+function jumpSplit(i) {
+  S.follow = false; $("#follow").checked = false;
+  $$("#splitView .lane-rows").forEach(col => {
+    const row = col.querySelector(`[data-marker="${i}"]`);
+    if (row) col.scrollTop = row.offsetTop - col.clientHeight / 2;
+  });
+}
+function wireSplit() {
+  setLayout(store("tl.layout") || "one");
+  $("#layoutMode").onchange = e => setLayout(e.target.value, true);
+  $("#splitView").addEventListener("click", e => {
+    const b = e.target.closest(".b"), row = e.target.closest(".frow"), mark = e.target.closest("[data-marker]");
+    if (b) highlightOffset(+b.dataset.off);
+    if (row) selectFrame(+row.dataset.id);
+    if (mark) { whatChanged(+mark.dataset.marker); jumpSplit(+mark.dataset.marker); }
+  });
+  $("#splitView").addEventListener("wheel", e => {
+    if (S.follow && e.deltaY < 0) { S.follow = false; $("#follow").checked = false; }
+  }, { passive: true });
+  $("#filter").addEventListener("input", () => { if (S.layout === "split") renderSplit(); });
+  $("#follow").addEventListener("change", () => { if (S.layout === "split") renderSplit(); });
+  setInterval(() => { if (S.layout === "split" && S.status?.running) $$("#splitView .lane-col").forEach((c, n) => {
+    const lane = LANES[n]; if (!lane) return;
+    const fr = S.frames.filter(f => f.channel === lane[0]);
+    c.querySelector(".lane-head").outerHTML = laneHead(lane[0], lane[1], lane[2], lane[3], fr);
+  }); }, 1000);
+}
+
+/* ---------------- check which adapter is on which line ---------------- */
+async function checkPorts() {
+  const seconds = 5;
+  openModal(`<h3>Checking every adapter</h3><p>Listening for ${seconds} s, nothing is sent. <b>Touch a button on the display now</b>: its line is quiet until it is touched.</p>
+    <div class="progress"><div id="cpBar"></div></div>`);
+  requestAnimationFrame(() => { const bar = $("#cpBar"); if (bar) { bar.style.transition = `width ${seconds}s linear`; bar.style.width = "100%"; } });
+  let r;
+  try { r = await api("ports/check", { seconds, config: currentConfig("") }); }
+  catch (e) { openModal(`<h3>Check failed</h3><p>${esc(e.message)}</p><div class="actions"><button class="ghost" data-close>Close</button></div>`); return; }
+  const what = { controller: ["Controller TX", "ok", "the controller writes to the display on this line"], display: ["Display TX", "ok", "the display sends touches or answers on this line"],
+    quiet: ["Quiet", "", "no bytes: wrong wire, or the display was not touched"], not_dwin: ["Not DWIN", "bad", "bytes, but not DWIN messages: check baud rate and the wire"],
+    busy: ["In use", "", "Tapline is recording on it"], error: ["Can't open", "bad", "another program may be using it"] };
+  const rows = r.ports.map(p => {
+    const [title, cls, note] = what[p.verdict] || [p.verdict, "", ""];
+    return `<tr><td class="mono"><b>${esc(p.port)}</b></td><td><span class="badge ${cls}">${esc(title)}</span></td>
+      <td>${p.bytes ? `${p.bytes} B · ${p.messages} messages` : ""}<div class="muted small">${esc(p.sample || note)}${p.error ? " · " + esc(p.error) : ""}</div></td></tr>`;
+  }).join("");
+  const ctrl = r.ports.filter(p => p.verdict === "controller"), disp = r.ports.filter(p => p.verdict === "display");
+  const quiet = r.ports.filter(p => p.verdict === "quiet");
+  let pick = null;
+  if (ctrl.length === 1 && disp.length === 1) pick = [ctrl[0].port, disp[0].port, ""];
+  else if (ctrl.length === 1 && !disp.length && quiet.length === 1) pick = [ctrl[0].port, quiet[0].port, " The other adapter was quiet, so it is probably on the display's line; touch the display after starting to confirm."];
+  openModal(`<h3>What each adapter hears</h3><p class="muted">${esc(r.config)} · ${r.seconds} s each, all at the same time.</p>
+    <table class="kv">${rows}</table>
+    ${pick ? `<p>Use <b>${esc(pick[0])}</b> for Controller TX and <b>${esc(pick[1])}</b> for Display TX.${esc(pick[2])}</p>` : r.ports.length < 2 ? `<p>Only one adapter found. Plug in the second one and press ↻.</p>` : `<p>Can't tell the two lines apart yet. Touch the display during the check, or try again.</p>`}
+    <div class="actions">${pick ? `<button class="primary" id="cpUse">Use these in UART tap</button>` : ""}<button class="ghost" data-close>Close</button></div>`);
+  if (pick) $("#cpUse").onclick = () => {
+    $("#source").value = "uart-tap"; onSourceChange();
+    $("#tapController").value = pick[0]; store("tl.tapController", pick[0]);
+    $("#tapDisplay").value = pick[1]; store("tl.tapDisplay", pick[1]);
+    closeModal(); toast("UART tap set up: press Start capture", "ok");
+  };
+}
+
 /* ---------------- DWIN display variables ---------------- */
 async function renderDwin() {
   if ($("#tab-dwin").classList.contains("hidden") || $("#dwinOut").contains(document.activeElement)) return;
@@ -1292,6 +1414,8 @@ function bind() {
   $("#editSend").onclick = editAndSend;
   $$(".tabs button").forEach(b => b.onclick = () => switchTab(b.dataset.tab));
   wireDwin();
+  wireSplit();
+  $("#checkPorts").onclick = checkPorts;
   $("#settingsToggle").onclick = () => setSetupFolded(!$("#connection").classList.contains("capture-folded"));
   $("#markBtn").onclick = openMarker;
   $("#markerForm").onsubmit = addMarker;

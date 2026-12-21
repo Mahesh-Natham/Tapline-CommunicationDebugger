@@ -280,6 +280,26 @@ def kind_of(r: dict) -> str:
     return f"{r['size']} words" if r["size"] else "unknown"
 
 
+def line_report(data: bytes) -> dict:
+    """What a few seconds of one wire says about which side is talking on it."""
+    from .framing import StreamFramer, rule_from_json
+    from .model import Chunk
+    framer = StreamFramer(rule_from_json(FRAMING))
+    frames = framer.feed(Chunk(0.0, "x", data)) + framer.flush()
+    kinds = Counter(d["kind"] for d in map(decode, (f.data for f in frames)) if d)
+    sample = next((decode(f.data)["summary"] for f in frames if decode(f.data)), "")
+    if not data:
+        verdict = "quiet"
+    elif kinds["write"] or kinds["request"]:
+        verdict = "controller"
+    elif kinds["report"] or kinds["ack"]:
+        verdict = "display"
+    else:
+        verdict = "not_dwin"
+    return {"bytes": len(data), "messages": sum(kinds.values()), "kinds": dict(kinds), "verdict": verdict,
+            "sample": sample, "preview": data[:24].hex(" ").upper()}
+
+
 def load_names(root: Path | None) -> dict:
     try:
         d = json.loads((Path(root) / NAMES_FILE).read_text(encoding="utf-8"))
