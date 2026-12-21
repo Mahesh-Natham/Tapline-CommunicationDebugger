@@ -27,7 +27,7 @@ FRAMING = {"kind": "length", "header": "5a a5", "len_offset": 2, "len_size": 1, 
 NAMES_FILE = "dwin_names.json"
 MAX_DISTINCT = 24
 ANSWER_WINDOW = 1.0   # seconds from a read to the display's answer
-LABEL_WINDOW = 6.0    # seconds from a touch to the action mark the user typed for it
+LABEL_WINDOW = 30.0   # longest a mark may come after the touch it names
 
 # Addresses reserved by DGUS II (T5L displays). Older displays use registers instead.
 SYSTEM = {
@@ -232,11 +232,16 @@ class Table:
         marks = sorted((m.t, m.label) for m in markers)
         touches = sorted(t for r in self.rows.values() for c in r["codes"].values() for t in c["times"])
 
-        def mark_after(t):  # the first mark after this touch, before the next touch
-            i = bisect_right(touches, t)
-            end = min(t + LABEL_WINDOW, touches[i] if i < len(touches) else t + LABEL_WINDOW)
-            j = bisect_left(marks, (t, ""))
-            return marks[j][1] if j < len(marks) and marks[j][0] <= end else None
+        # A mark names the last touch before it (people type the name a few seconds late), as long as
+        # no other mark came in between and it isn't more than LABEL_WINDOW after that touch.
+        named = {}
+        for mt, lbl in marks:
+            i = bisect_right(touches, mt) - 1
+            if i >= 0 and mt - touches[i] <= LABEL_WINDOW:
+                named.setdefault(touches[i], lbl)
+
+        def mark_after(t):
+            return named.get(t)
 
         rows = []
         for (space, addr), r in sorted(self.rows.items()):

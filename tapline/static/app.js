@@ -1262,7 +1262,7 @@ async function renderDwin() {
     : !r.decoded ? `None of the ${r.total} messages look like DWIN (5A A5 …). ${r.framed ? "Check the baud rate, or that RX is on the right wire." : "Press Split as DWIN messages first."}`
     : `${r.decoded} of ${r.total} messages understood · ${r.two_wires ? "both directions" : "one direction only"} · ${r.acks} confirmations · CRC ${r.crc ? "used" : "not used"}${r.pages.length ? ` · last page ${r.pages[r.pages.length - 1].page}` : ""}`;
   const codes = r.rows.flatMap(v => v.codes.map(c => ({ v, c })));
-  const buttons = codes.length ? `<h4>Buttons</h4><p class="muted small">Codes the display sends when touched. Press Space right after a touch and type its name: the mark shows up here.</p>` +
+  const buttons = codes.length ? `<h4>Buttons</h4><p class="muted small">Codes the display sends when touched. Press Space after a touch and type its name: the mark names the touch just before it.</p>` +
     codes.map(({ v, c }) => `<div class="dwrow dwkey"><span class="mono">${esc(v.label)} = <b>${esc(c.data)}</b></span>
       <input data-dwin-name data-space="${v.space}" data-addr="${v.addr}" data-code="${esc(c.data)}" value="${esc(c.name)}" placeholder="${esc(c.marks[0] || "button name…")}" maxlength="80" aria-label="Name for code ${esc(c.data)}">
       <span class="muted">${c.count}× touched${c.marks.length ? ` · marked as ${esc(c.marks.join(", "))}` : ""}</span></div>`).join("") : "";

@@ -128,7 +128,7 @@ def test_two_wires_tell_answers_from_touches_and_marks_name_the_buttons():
                    (5.0, "disp→ctrl", "5A A5 06 83 10 00 01 2C 01"),          # touch, no read before it
                    (9.0, "disp→ctrl", "5A A5 06 83 10 00 01 01 84"),
                    (20.0, "disp→ctrl", "5A A5 06 83 10 00 01 2C 01"))
-    marks = [Marker(6.0, "Log Data"), Marker(9.5, "Back"), Marker(40.0, "too late")]
+    marks = [Marker(6.0, "Log Data"), Marker(9.5, "Back"), Marker(60.0, "too late")]
     out = D.Table().update(fs).to_json({"var:1000=0184": "Back button"}, marks)
     (row,) = out["rows"]
     assert (row["request"], row["answer"], row["touch"], row["role"]) == (1, 1, 3, "controller reads + display answers + touch input")
@@ -195,3 +195,10 @@ def test_port_check_listens_on_every_adapter(tmp_path, monkeypatch):
 def test_write_with_an_odd_number_of_bytes_is_still_a_write():
     d = D.decode(h("5A A5 08 82 28 50 00 00 00 FF FF"))
     assert d["kind"] == "write" and d["addr"] == 0x2850 and d["data"] == "00 00 00 FF FF"
+
+
+def test_a_late_mark_names_the_last_touch_before_it():
+    from tapline.model import Marker
+    fs = frames_of((0.0, "disp→ctrl", "5A A5 06 83 10 00 01 01 84"), (14.0, "disp→ctrl", "5A A5 06 83 10 00 01 2C 01"))
+    out = D.Table().update(fs).to_json({}, [Marker(0.5, "gun"), Marker(25.8, "home")])
+    assert {c["data"]: c["marks"] for c in out["rows"][0]["codes"]} == {"01 84": ["gun"], "2C 01": ["home"]}
