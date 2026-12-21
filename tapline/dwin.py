@@ -88,7 +88,7 @@ def decode(frame: bytes) -> dict | None:
     out = {"cmd": cmd, "crc": crc, "space": "reg" if cmd in (0x80, 0x81) else "var"}
     if cmd in (0x80, 0x82) and rest == b"OK":
         return {**out, "kind": "ack", "summary": "Display: OK"}
-    if cmd == 0x82 and len(rest) >= 4 and len(rest) % 2 == 0:
+    if cmd == 0x82 and len(rest) >= 3:  # whole words normally; this charger also writes odd byte counts
         kind, addr, data = "write", int.from_bytes(rest[:2], "big"), rest[2:]
     elif cmd == 0x80 and len(rest) >= 2:
         kind, addr, data = "write", rest[0], rest[1:]

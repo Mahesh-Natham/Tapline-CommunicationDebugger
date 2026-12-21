@@ -190,3 +190,8 @@ def test_port_check_listens_on_every_adapter(tmp_path, monkeypatch):
         r = c.post("/api/ports/check", json={"seconds": 2, "config": {"baud": 9600}}).json()
     got = {p["port"]: p["verdict"] for p in r["ports"]}
     assert got == {"COM10": "display", "COM11": "controller", "COM9": "error"} and r["config"] == "9600 8N1"
+
+
+def test_write_with_an_odd_number_of_bytes_is_still_a_write():
+    d = D.decode(h("5A A5 08 82 28 50 00 00 00 FF FF"))
+    assert d["kind"] == "write" and d["addr"] == 0x2850 and d["data"] == "00 00 00 FF FF"
