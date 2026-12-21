@@ -360,6 +360,8 @@ body:not(.send-mode) #composeBox { opacity: .45; pointer-events: none; }
 .dwrow input { min-width: 0; padding: 3px 7px; font-size: 12px; }
 .dwrow > b, .dwrow > span { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .dwrow > b { font-size: 13px; font-weight: 600; }
+.dwkey > span.mono { font-size: 12px; }
+#tab-dwin h4 { margin: 12px 0 2px; }
 
 /* ---------- status bar ---------- */
 #toolbar { grid-row: 4; display: flex; align-items: center; gap: 4px 14px; min-height: 28px; border-top: 1px solid var(--line); background: var(--panel); padding: 2px var(--gutter); font-size: 11.5px; }

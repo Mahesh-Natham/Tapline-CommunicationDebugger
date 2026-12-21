@@ -110,5 +110,59 @@ def test_api_on_a_saved_capture(tmp_path):
         assert c.get("/api/dwin").json()["rows"][1]["name"] == "Voltage"
         csv = c.get("/api/export/dwin.csv").text
         assert "0x1000" in csv and "Voltage" in csv and "SILOV" in csv
+        assert c.post("/api/dwin/name", json={"space": "var", "addr": 0x1000, "code": "00 C8", "name": "Two hundred"}).status_code == 200
+        assert "| 0x1000 | Voltage |" in c.get("/api/export/dwin-spec.md").text
+        assert c.get("/api/export/dwin-spec.json").json()["variables"][1]["name"] == "Voltage"
         report = c.get("/api/export/ai.md").text
         assert "DWIN variables" in report and "Voltage" in report
+
+
+def frames_of(*items):
+    """items: (time, channel, hex)"""
+    return [Frame(i, t, t, ch, h(s), set()) for i, (t, ch, s) in enumerate(items)]
+
+
+def test_two_wires_tell_answers_from_touches_and_marks_name_the_buttons():
+    from tapline.model import Marker
+    fs = frames_of((1.0, "ctrl→disp", ASK), (1.05, "disp→ctrl", ANSWER),    # read and its answer
+                   (5.0, "disp→ctrl", "5A A5 06 83 10 00 01 2C 01"),          # touch, no read before it
+                   (9.0, "disp→ctrl", "5A A5 06 83 10 00 01 01 84"),
+                   (20.0, "disp→ctrl", "5A A5 06 83 10 00 01 2C 01"))
+    marks = [Marker(6.0, "Log Data"), Marker(9.5, "Back"), Marker(40.0, "too late")]
+    out = D.Table().update(fs).to_json({"var:1000=0184": "Back button"}, marks)
+    (row,) = out["rows"]
+    assert (row["request"], row["answer"], row["touch"], row["role"]) == (1, 1, 3, "controller reads + display answers + touch input")
+    codes = {c["data"]: c for c in row["codes"]}
+    assert codes["2C 01"]["count"] == 2 and codes["2C 01"]["marks"] == ["Log Data"]
+    assert codes["01 84"]["name"] == "Back button" and out["two_wires"]
+    spec = D.spec(out, {"source": "test"})
+    assert {b["code"]: b["name"] for b in spec["buttons"]} == {"2C 01": "Log Data", "01 84": "Back button"}
+    md = D.spec_markdown(spec)
+    assert "| 0x1000 | `2C 01` | 11265 | Log Data | 2 |" in md and "Both directions captured: yes" in md
+
+
+def test_one_wire_counts_display_messages_as_touches():
+    out = D.Table().update(frames_of((1.0, "ctrl→disp", ASK), (1.05, "ctrl→disp", ANSWER))).to_json({})
+    assert out["rows"][0]["touch"] == 1 and not out["two_wires"]
+
+
+def test_text_kinds_and_timing_seen_on_the_charger():
+    clock = "5A A5 1B 82 40 00 " + "32 30 30 30 2D 30 31 2D 30 31 20 30 30 3A 33 33 3A 33 35 20 00 84 80 E0"
+    blank = "5A A5 19 82 15 A0 " + "20 " * 20 + "FF FF"
+    wide = "5A A5 0B 82 31 00 00 53 00 49 00 4C 00 4F"
+    assert D.decode(h(clock))["text"] == "2000-01-01 00:33:35 "
+    assert D.decode(h(blank))["text"] == "" and "blank text (22 bytes)" in D.decode(h(blank))["summary"]
+    assert D.decode(h(wide))["text"] == "SILO"
+    assert D.decode(h("5A A5 05 82 75 83 F8 00"))["summary"] == "Write 0x7583 = 63488 (0xF800)"
+    fs = frames_of(*[(t * 0.5, "ctrl→disp", "5A A5 05 82 75 83 " + ("F8 00" if t % 2 else "00 00")) for t in range(10)])
+    (row,) = D.Table().update(fs).to_json({})["rows"]
+    assert row["period"] == 0.5 and row["type"] == "number (1 word)" and (row["lo"], row["hi"]) == (0, 0xF800)
+    assert row["colour"] in ("red", "black")
+
+
+def test_button_names_are_saved_per_code(tmp_path):
+    D.save_name(tmp_path, "var", 0x1000, "Log Data", "2c 01")
+    D.save_name(tmp_path, "var", 0x1000, "Button")
+    assert D.load_names(tmp_path) == {"var:1000": "Button", "var:1000=2C01": "Log Data"}
+    with pytest.raises(ValueError):
+        D.save_name(tmp_path, "var", 0x1000, "x", "zz")

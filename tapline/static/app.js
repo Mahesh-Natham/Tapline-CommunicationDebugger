@@ -1105,14 +1105,22 @@ async function renderDwin() {
   $("#dwinFraming").classList.toggle("hidden", r.framed);
   $("#dwinState").textContent = !r.total ? "No messages yet. Start a capture."
     : !r.decoded ? `None of the ${r.total} messages look like DWIN (5A A5 …). ${r.framed ? "Check the baud rate, or that RX is on the right wire." : "Press Split as DWIN messages first."}`
-    : `${r.decoded} of ${r.total} messages understood · ${r.acks} confirmations · CRC ${r.crc ? "used" : "not used"}${r.pages.length ? ` · last page ${r.pages[r.pages.length - 1].page}` : ""}`;
-  $("#dwinOut").innerHTML = r.rows.map(v => {
-    const flow = [v.write && `written ${v.write}×`, v.request && `asked ${v.request}×`, v.report && `display sent ${v.report}×`].filter(Boolean).join(" · ");
-    const vals = v.text ? `"${v.text}"` : v.values ? v.values.slice(0, 8).join(", ") + (v.values.length > 8 ? " …" : "") : "not seen";
+    : `${r.decoded} of ${r.total} messages understood · ${r.two_wires ? "both directions" : "one direction only"} · ${r.acks} confirmations · CRC ${r.crc ? "used" : "not used"}${r.pages.length ? ` · last page ${r.pages[r.pages.length - 1].page}` : ""}`;
+  const codes = r.rows.flatMap(v => v.codes.map(c => ({ v, c })));
+  const buttons = codes.length ? `<h4>Buttons</h4><p class="muted small">Codes the display sends when touched. Press Space right after a touch and type its name: the mark shows up here.</p>` +
+    codes.map(({ v, c }) => `<div class="dwrow dwkey"><span class="mono">${esc(v.label)} = <b>${esc(c.data)}</b></span>
+      <input data-dwin-name data-space="${v.space}" data-addr="${v.addr}" data-code="${esc(c.data)}" value="${esc(c.name)}" placeholder="${esc(c.marks[0] || "button name…")}" maxlength="80" aria-label="Name for code ${esc(c.data)}">
+      <span class="muted">${c.count}× touched${c.marks.length ? ` · marked as ${esc(c.marks.join(", "))}` : ""}</span></div>`).join("") : "";
+  const pretty = v => v.text === "" ? `blank text (${v.max_bytes} bytes)` : v.text ? `"${v.text}"` : !v.values ? "not seen"
+    : v.values.length === 1 ? `${v.values[0]} (0x${v.values[0].toString(16).toUpperCase().padStart(4, "0")})${v.colour ? ` · ${v.colour}?` : ""}`
+    : v.values.slice(0, 8).join(", ") + (v.values.length > 8 ? " …" : "");
+  $("#dwinOut").innerHTML = buttons + `<h4>Variables</h4>` + r.rows.map(v => {
+    const flow = [v.write && `written ${v.write}×`, v.request && `read ${v.request}×`, v.answer && `answered ${v.answer}×`, v.touch && `touched ${v.touch}×`].filter(Boolean).join(" · ");
     return `<div class="dwrow"><button type="button" class="ghost tiny mono" data-dwin-frame="${v.last_id}" title="Show the latest message">${esc(v.label)}</button>
       <input data-dwin-name data-space="${v.space}" data-addr="${v.addr}" value="${esc(v.name)}" placeholder="${esc(v.system || "name…")}" maxlength="80" aria-label="Name for ${esc(v.label)}">
-      <b class="mono" title="${esc(v.distinct.join("  |  "))}">${esc(vals)}</b>
-      <span class="muted">${flow}${v.changes ? ` · changed ${v.changes}×` : ""}</span></div>`;
+      <b class="mono" title="${esc(v.distinct.join("  |  "))}">${esc(pretty(v))}</b>
+      <span class="muted">${esc(v.role)} · ${esc(v.type)}${v.period ? ` · every ${v.period.toFixed(2)} s` : ""}</span>
+      <span class="muted">${flow}${v.changes ? ` · changed ${v.changes}×` : ""}${v.pages.length ? ` · pages ${v.pages.join(", ")}` : ""}</span></div>`;
   }).join("");
 }
 function wireDwin() {
@@ -1126,7 +1134,7 @@ function wireDwin() {
   };
   $("#dwinOut").onchange = e => {
     const i = e.target.closest("[data-dwin-name]");
-    if (i) safe(() => api("dwin/name", { space: i.dataset.space, addr: +i.dataset.addr, name: i.value }));
+    if (i) safe(() => api("dwin/name", { space: i.dataset.space, addr: +i.dataset.addr, name: i.value, ...(i.dataset.code ? { code: i.dataset.code } : {}) }));
   };
   $("#dwinOut").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
   setInterval(() => renderDwin().catch(() => {}), 1500);

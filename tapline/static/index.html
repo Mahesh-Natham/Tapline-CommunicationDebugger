@@ -287,9 +287,11 @@
 
     <div class="tab-body hidden" id="tab-dwin">
       <h2 class="section-title">DWIN variables</h2>
-      <p class="muted">Every variable address seen on the line. Name the ones you recognise; names are saved with the project.</p>
+      <p class="muted">Every button and variable seen on the line. Name the ones you recognise; names are saved with the project.</p>
       <div class="row-inline"><button class="primary tiny" id="dwinFraming">Split as DWIN messages</button>
-        <a class="btn ghost tiny" href="api/export/dwin.csv" download>Save table (CSV)</a></div>
+        <a class="btn primary soft tiny" href="api/export/dwin-spec.md" download title="Buttons, variables, types and timing: what a new display project must match">Interface spec</a>
+        <a class="btn ghost tiny" href="api/export/dwin-spec.json" download>JSON</a>
+        <a class="btn ghost tiny" href="api/export/dwin.csv" download>CSV</a></div>
       <p id="dwinState" class="muted small" role="status"></p>
       <div id="dwinOut"></div>
     </div>

@@ -141,8 +141,14 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
     def dwin_json():
         root = engine.project.root if engine.project else None
         rule = rule_to_json(engine.rule)
-        return {**dwin_table.update(engine.frames).to_json(dwin.load_names(root)),
+        return {**dwin_table.update(engine.frames).to_json(dwin.load_names(root), engine.markers),
                 "framed": all(rule.get(k) == v for k, v in dwin.FRAMING.items())}
+
+    def dwin_spec():
+        t = dwin_json()
+        return dwin.spec(t, {"source": engine.source_label or "", "two_wires": t["two_wires"],
+                             "project": engine.project.name if engine.project else "",
+                             "capture": engine.session_name or ""})
 
     async def body(req: Request) -> dict:
         try:
@@ -599,18 +605,33 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
         d = await body(req)
         if not engine.project:
             raise ValueError("Open a project first")
-        dwin.save_name(engine.project.root, str(d.get("space", "var")), int(d.get("addr", -1)), d.get("name") or "")
+        code = d.get("code")
+        dwin.save_name(engine.project.root, str(d.get("space", "var")), int(d.get("addr", -1)), d.get("name") or "",
+                       str(code) if code is not None else None)
         return {"ok": True}
+
+    @app.get("/api/export/dwin-spec.md")
+    async def export_dwin_spec_md():
+        return Response(dwin.spec_markdown(dwin_spec()), media_type="text/markdown; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="display-interface-spec.md"'})
+
+    @app.get("/api/export/dwin-spec.json")
+    async def export_dwin_spec_json():
+        return Response(json.dumps(dwin_spec(), indent=2, ensure_ascii=False), media_type="application/json",
+                        headers={"Content-Disposition": 'attachment; filename="display-interface-spec.json"'})
 
     @app.get("/api/export/dwin.csv")
     async def export_dwin():
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["address", "name", "system use", "written by controller", "asked by controller",
-                    "sent by display", "changes", "size", "last values", "text", "last bytes", "values seen"])
+        w.writerow(["address", "name", "system use", "role", "type", "every (s)", "written by controller",
+                    "asked by controller", "answered by display", "touch messages", "changes", "lowest", "highest",
+                    "last values", "text", "last bytes", "values seen"])
         for r in dwin_json()["rows"]:
-            w.writerow([r["label"], r["name"], r["system"] or "", r["write"], r["request"], r["report"], r["changes"],
-                        r["size"], " ".join(map(str, r["values"] or [])), r["text"] or "", r["data"] or "",
+            w.writerow([r["label"], r["name"], r["system"] or "", r["role"], r["type"],
+                        f"{r['period']:.2f}" if r["period"] else "", r["write"], r["request"], r["answer"], r["touch"],
+                        r["changes"], "" if r["lo"] is None else r["lo"], "" if r["hi"] is None else r["hi"],
+                        " ".join(map(str, r["values"] or [])), r["text"] or "", r["data"] or "",
                         " | ".join(r["distinct"]) + (" | ..." if r["more"] else "")])
         return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="tapline-dwin-variables.csv"'})

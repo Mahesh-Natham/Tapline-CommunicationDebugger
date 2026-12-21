@@ -113,17 +113,25 @@ def build_report(engine) -> str:
         w("")
 
     # -- DWIN variables ---------------------------------------------------------------------------
-    dw = dwin.Table().update(frames).to_json(dwin.load_names(engine.project.root if engine.project else None))
+    dw = dwin.Table().update(frames).to_json(dwin.load_names(engine.project.root if engine.project else None),
+                                             engine.markers)
     if dw["rows"]:
         w("## DWIN variables")
         w("")
         w(f"{dw['decoded']} of {dw['total']} messages are valid DWIN messages (5A A5 …). The controller writes with "
-          "82 and asks with 83; a display message with 83 is either an answer or a touch, they look the same.")
+          "82 and reads with 83; the display answers a read with 83, and also sends 83 on its own when touched."
+          + ("" if dw["two_wires"] else " Only one wire was captured, so every 83 from the display is counted as a touch."))
         w("")
-        w("| Address | Name | Written | Asked | Sent by display | Changes | Last values | Text |\n|---|---|---|---|---|---|---|---|")
+        w("| Address | Name | Role | Type | Every | Changes | Last values | Text |\n|---|---|---|---|---|---|---|---|")
         for r in dw["rows"]:
-            w(f"| {r['label']} | {_cell(r['name'] or r['system'] or '')} | {r['write']} | {r['request']} | {r['report']} "
+            every = f"{r['period']:.2f} s" if r["period"] else ""
+            w(f"| {r['label']} | {_cell(r['name'] or r['system'] or '')} | {r['role']} | {r['type']} | {every} "
               f"| {r['changes']} | {' '.join(map(str, (r['values'] or [])[:12]))} | {_cell(r['text'] or '')} |")
+        codes = [(r, c) for r in dw["rows"] for c in r["codes"]]
+        if codes:
+            w("")
+            w("Touch codes: " + "; ".join(f"{r['label']} = `{c['data']}` ({c['name'] or ', '.join(c['marks']) or 'unnamed'}, "
+                                          f"{c['count']}×)" for r, c in codes))
         w("")
 
     # -- message kinds -------------------------------------------------------------------------
