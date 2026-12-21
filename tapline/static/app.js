@@ -244,7 +244,7 @@ function updateTapControls() {
   $("#editSend").disabled = !!locked;
 }
 function applyStatus(st) {
-  const previouslyTapping = S.status.running && S.status.passive_tap;
+  const previouslyTapping = S.status.running && S.status.passive_tap, wasRunning = !!S.status.running;
   const tapping = st.running && st.passive_tap;
   S.status = st;
   if (tapping && !previouslyTapping) setSetupFolded(true);
@@ -256,7 +256,8 @@ function applyStatus(st) {
     : "";
   updateTapControls();
   updateScopeView();
-  if (tapping && !previouslyTapping && !store("tl.layout")) setLayout("split");
+  if (st.running && !wasRunning) S.swapWarned = false;
+  if (st.running && !wasRunning && (tapping || twoLines()) && !store("tl.layout")) setLayout("split");
   if (S.layout === "split") splitSoon();
   const counts = st.rx_by_channel || {};
   const directional = st.passive_tap || "ctrl→disp" in counts || "disp→ctrl" in counts;
@@ -691,7 +692,7 @@ function setWirePorts() {
 }
 function updateScopeView() {
   const source = S.status.source_kind || $("#source").value;
-  const supported = ["uart-tap", "simulator"].includes(source);
+  const supported = ["uart-tap", "simulator"].includes(source) || twoLines();
   const map = supported && scopeView === "wire";
   $("#scopeView").classList.toggle("hidden", !supported);
   $("#wireMap").classList.toggle("hidden", !map);
@@ -702,6 +703,37 @@ function updateScopeView() {
     : "Host receive times, not a wire waveform.";
   setWirePorts();
   updateScopeTitle();
+}
+function twoLines() {
+  return Object.keys(S.status.rx_by_channel || {}).length > 1
+    || (sourceKind($("#source").value) === "serial" && !!$("#source2").value);
+}
+/* The controller writes (82) and reads (83 + 3 bytes); the display only answers. If the line labelled
+   "Display → Controller" carries writes and the other one doesn't, the two adapters are the wrong way round. */
+function checkSwapped() {
+  if (!S.status.running || S.swapWarned) return;
+  const n = { "ctrl→disp": 0, "disp→ctrl": 0 };
+  for (const f of S.frames.slice(-400)) if (f.dwin && ["write", "request"].includes(f.dwin.kind) && f.channel in n) n[f.channel]++;
+  if (n["disp→ctrl"] < 5 || n["ctrl→disp"] > 0) return;
+  S.swapWarned = true;
+  const tap = sourceKind($("#source").value) === "tap";
+  const a = tap ? $("#tapController").value : $("#source").value, b = tap ? $("#tapDisplay").value : $("#source2").value;
+  $("#srcHint").innerHTML = `<span class="nodata">⚠ Directions are swapped: <b>${esc(b)}</b> carries the controller's writes but is labelled Display → Controller.</span>
+    <button class="primary tiny" id="swapPorts">Swap ${esc(a)} ↔ ${esc(b)} and restart</button>`;
+  $("#hintbar").classList.add("problem");
+  $("#swapPorts").onclick = swapPorts;
+}
+async function swapPorts() {
+  const tap = sourceKind($("#source").value) === "tap";
+  const [x, y] = tap ? ["#tapController", "#tapDisplay"] : ["#source", "#source2"];
+  const a = $(x).value, b = $(y).value;
+  if (S.status.running) await toggleStart();
+  if (!tap) { $("#source").value = b; onSourceChange(); }
+  else { $(x).value = b; store("tl.tapController", b); }
+  $(y).value = a; if (tap) store("tl.tapDisplay", a);
+  S.swapWarned = false;
+  await toggleStart();
+  toast(`Swapped: ${b} is now Controller → Display`, "ok");
 }
 function updateScopeTitle() {
   const m = traceIndex === null ? null : S.markers[traceIndex];
@@ -1178,6 +1210,7 @@ function wireSplit() {
   }, { passive: true });
   $("#filter").addEventListener("input", () => { if (S.layout === "split") renderSplit(); });
   $("#follow").addEventListener("change", () => { if (S.layout === "split") renderSplit(); });
+  setInterval(() => { checkSwapped(); if (twoLines() && $("#scopeView").classList.contains("hidden")) updateScopeView(); }, 1500);
   setInterval(() => { if (S.layout === "split" && S.status?.running) $$("#splitView .lane-col").forEach((c, n) => {
     const lane = LANES[n]; if (!lane) return;
     const fr = S.frames.filter(f => f.channel === lane[0]);
