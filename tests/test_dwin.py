@@ -57,7 +57,7 @@ def test_older_register_commands():
     assert (r["kind"], r["space"], r["page"]) == ("report", "reg", 7)
 
 
-@pytest.mark.parametrize("s", ["", "5A A5", "5A A5 05 82 10 00 00", "5A A5 04 82 10 00 64", "AA 55 03 82 4F 4B",
+@pytest.mark.parametrize("s", ["", "5A A5", "5A A5 05 82 10 00 00", "5A A5 03 82 10 00", "AA 55 03 82 4F 4B",
                                "5A A5 06 83 10 00 02 00 64", "5A A5 04 10 01 02 03", "5A A5 02 83 10"])
 def test_broken_or_foreign_messages_are_not_dwin(s):
     assert D.decode(h(s)) is None
