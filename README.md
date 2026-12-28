@@ -171,3 +171,13 @@ python -m pytest
 The tests need no hardware: they use the simulator and virtual serial ports (`socat`, Linux/macOS). The UI test uses Playwright with Chromium.
 
 The tests need no hardware: simulators for every link, virtual serial ports (`socat`), python-can's virtual bus, generated logic-analyzer captures decoded by the real `sigrok-cli` (skipped if it's not installed), and the Pico bridge's command handler run against fake hardware.
+
+---
+
+## DWIN displays
+
+Tapline decodes DWIN DGUS messages (`5A A5 LEN CMD …`, with or without CRC). Press **Split as DWIN messages** in the **DWIN** tab, and every message is labelled: controller writes (82), controller reads (83), display answers and touch codes.
+
+- With **UART tap · two adapters** (controller TX and display TX), a display message that follows a read is counted as an answer; the rest are touches.
+- Press <kbd>Space</kbd> right after touching a button on the display and type its name: the mark names that touch code.
+- **Interface spec** downloads a Markdown table of every button code and variable (role, type, how often it is written, values seen). **JSON** and **CSV** hold the same data. Names you type are saved in `dwin_names.json` in the project folder.

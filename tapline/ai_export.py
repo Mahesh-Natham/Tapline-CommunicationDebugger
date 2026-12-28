@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from collections import OrderedDict
 
-from . import protocol as P
+from . import dwin, protocol as P
 from .diff import variability
 from .framing import rule_to_json
 from .model import Frame, is_sent
@@ -110,6 +110,28 @@ def build_report(engine) -> str:
         for f in after:
             w(f"  after   +{f.t_start - t0:9.3f}  {f.channel:<14} {f.hex()}")
         w("```")
+        w("")
+
+    # -- DWIN variables ---------------------------------------------------------------------------
+    dw = dwin.Table().update(frames).to_json(dwin.load_names(engine.project.root if engine.project else None),
+                                             engine.markers)
+    if dw["rows"]:
+        w("## DWIN variables")
+        w("")
+        w(f"{dw['decoded']} of {dw['total']} messages are valid DWIN messages (5A A5 …). The controller writes with "
+          "82 and reads with 83; the display answers a read with 83, and also sends 83 on its own when touched."
+          + ("" if dw["two_wires"] else " Only one wire was captured, so every 83 from the display is counted as a touch."))
+        w("")
+        w("| Address | Name | Role | Type | Every | Changes | Last values | Text |\n|---|---|---|---|---|---|---|---|")
+        for r in dw["rows"]:
+            every = f"{r['period']:.2f} s" if r["period"] else ""
+            w(f"| {r['label']} | {_cell(r['name'] or r['system'] or '')} | {r['role']} | {r['type']} | {every} "
+              f"| {r['changes']} | {' '.join(map(str, (r['values'] or [])[:12]))} | {_cell(r['text'] or '')} |")
+        codes = [(r, c) for r in dw["rows"] for c in r["codes"]]
+        if codes:
+            w("")
+            w("Touch codes: " + "; ".join(f"{r['label']} = `{c['data']}` ({c['name'] or ', '.join(c['marks']) or 'unnamed'}, "
+                                          f"{c['count']}×)" for r, c in codes))
         w("")
 
     # -- message kinds -------------------------------------------------------------------------

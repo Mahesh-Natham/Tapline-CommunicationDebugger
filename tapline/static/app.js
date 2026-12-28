@@ -81,6 +81,7 @@ async function loadPorts() {
   S.ports = r.ports;
   const prev = $("#source").value || store("tl.source") || "simulator";
   const ports = r.ports.map(p => [p.device, portLabel(p)]);
+  S.portCount = r.ports.length;
   $("#source").innerHTML = optgroup("Display diagnostics", [["uart-tap", "UART tap · two adapters"]]) +
     optgroup("Try without hardware", DEMOS) +
     optgroup("Serial ports (USB-TTL, RS-232, RS-485)", ports.length ? ports : [["", "No serial ports found — plug in an adapter, press ↻"]]) +
@@ -138,6 +139,7 @@ function sourceHint(v, kind) {
   if (kind === "tap") return "Passive TTL UART · one adapter per TX line. Leave adapter TX, power and handshake pins disconnected. <b>Check Wiring first.</b>";
   if (kind === "demo") return "<b>Demo</b>: simulated traffic, no adapter needed. Select <b>UART tap</b> to capture both directions on real hardware.";
   if (kind === "serial" && !v) return "<b>No adapter found.</b> Plug in your USB-TTL, wait 3 s, press <b>↻</b>. Windows: check Device Manager → Ports (COM &amp; LPT); you may need the CH340 or CP210x driver.";
+  if (kind === "serial" && S.portCount >= 2) return "<b>Two adapters are connected.</b> To record both directions at once, choose <b>UART tap · two adapters</b> in Source. <b>Check ports</b> tells which line each adapter is on.";
   if (kind === "serial") return "Adapter selected: set <b>Baud / Data / Parity / Stop</b> above, or press <b>✨ Detect</b> while the board is running. Then <b>Start capture</b>.";
   if (kind === "ladev") return "Press <b>Scan</b> to find your logic analyzer, choose the protocol and pins, then <b>Start capture</b>.";
   if (kind === "lafile") return "Pick a saved <b>.sr</b> capture (or Import one), choose the protocol, then <b>Start capture</b>.";
@@ -242,7 +244,7 @@ function updateTapControls() {
   $("#editSend").disabled = !!locked;
 }
 function applyStatus(st) {
-  const previouslyTapping = S.status.running && S.status.passive_tap;
+  const previouslyTapping = S.status.running && S.status.passive_tap, wasRunning = !!S.status.running;
   const tapping = st.running && st.passive_tap;
   S.status = st;
   if (tapping && !previouslyTapping) setSetupFolded(true);
@@ -254,6 +256,9 @@ function applyStatus(st) {
     : "";
   updateTapControls();
   updateScopeView();
+  if (st.running && !wasRunning) S.swapWarned = false;
+  if (st.running && !wasRunning && (tapping || twoLines()) && !store("tl.layout")) setLayout("split");
+  if (S.layout === "split") splitSoon();
   const counts = st.rx_by_channel || {};
   const directional = st.passive_tap || "ctrl→disp" in counts || "disp→ctrl" in counts;
   $("#lineStats").classList.toggle("hidden", !directional);
@@ -368,7 +373,7 @@ function frameRow(f, fresh) {
   const flags = (f.flags || []).map(x => `<span class="flag">${esc(x)}</span>`).join("");
   return `<div class="frow${S.selected === f.id ? " sel" : ""}${fresh ? " new" : ""}" data-id="${f.id}">
     <span class="t">${fmtTime(f.t_start)}</span><span class="chan ${chanClass(f.channel)}">${esc(chanLabel(f.channel))}</span>
-    <span class="body">${f.type ? `<span class="tname">${esc(f.type)}</span>` : ""}${f.modbus ? `<span class="mb" title="${esc(f.modbus.summary)}">${esc(f.modbus.summary)}</span>` : ""}${flags}<span class="hex">${shown}${more}</span></span></div>`;
+    <span class="body">${f.type ? `<span class="tname">${esc(f.type)}</span>` : ""}${f.modbus ? `<span class="mb" title="${esc(f.modbus.summary)}">${esc(f.modbus.summary)}</span>` : ""}${f.dwin ? `<span class="mb" title="${esc(f.dwin.summary)}">${esc(f.dwin.summary)}</span>` : ""}${flags}<span class="hex">${shown}${more}</span></span></div>`;
 }
 function markerRow(m, i) {
   return `<div class="mrow" data-marker="${i}"><span>★</span><span class="t">${fmtTime(m.t)}</span><span>${esc(m.label)}</span></div>`;
@@ -398,6 +403,7 @@ function renderAll() {
   const firstT = list.length ? list[0].t_start : -Infinity;
   for (; mi < markers.length; mi++) if (markers[mi].m.t >= firstT) html += markerRow(markers[mi].m, markers[mi].i);
   $("#rows").innerHTML = html;
+  if (S.layout === "split") renderSplit();
   $("#empty").classList.toggle("hidden", S.frames.length > 0 || S.markers.length > 0);
   $("#loadOlder").classList.toggle("hidden", !(start > 0 || S.oldestLoaded > 0));
   if (S.follow) scrollBottom();
@@ -416,6 +422,7 @@ function appendFrames(items) {
     S.oldestLoaded = S.frames[0].id;
   }
   if (S.windowEnd !== null) return;  // browsing older messages: keep the view still
+  if (S.layout === "split") splitSoon();
   if (html) rows.insertAdjacentHTML("beforeend", html);
   while (rows.children.length > MAX_ROWS) rows.firstElementChild.remove();
   if (rows.querySelector(".frow")?.dataset.id > 0) $("#loadOlder").classList.remove("hidden");
@@ -455,8 +462,10 @@ function selectFrame(id, scroll) {
   if (traceIndex !== null) paintWirePackets();
   $$("#eventScope [data-event-frame]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.eventFrame === id)));
   $$(".frow.sel").forEach(r => r.classList.remove("sel"));
-  const row = $(`.frow[data-id="${id}"]`);
-  if (row) { row.classList.add("sel"); if (scroll) row.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  const rows = $$(`.frow[data-id="${id}"]`);
+  rows.forEach(r => r.classList.add("sel"));
+  const row = rows.find(r => r.offsetParent);
+  if (row && scroll) row.scrollIntoView({ block: "center", behavior: "smooth" });
   inspect(id);
   switchTab("inspect");
 }
@@ -511,6 +520,11 @@ async function inspect(id, opts = {}) {
   (f.flags || []).forEach(x => badges += `<span class="badge bad">${esc(x)}</span>`);
   $("#inspBadges").innerHTML = badges;
   renderDecoded(dec);
+  if (f.dwin) {
+    const d = f.dwin, kinds = { write: "controller writes", request: "controller asks", report: "display sends", ack: "display confirms" };
+    $("#decoded").insertAdjacentHTML("afterbegin", `<div class="card"><div class="card-title">DWIN · ${kinds[d.kind]}</div><div>${esc(d.summary)}${d.crc ? " · CRC ✓" : ""}</div>
+      ${d.values ? `<table class="kv">${d.values.slice(0, 40).map((v, i) => `<tr><td>${d.space === "var" ? "0x" + (d.addr + i).toString(16).toUpperCase().padStart(4, "0") : "byte " + i}</td><td class="v">${v}</td></tr>`).join("")}</table>` : ""}</div>`);
+  }
   if (f.modbus) {
     const m = f.modbus, regs = m.registers || m.coils || m.bits;
     $("#decoded").insertAdjacentHTML("afterbegin", `<div class="card"><div class="card-title">Modbus ${esc(m.kind)}</div><div>${esc(m.summary)}</div>
@@ -678,7 +692,7 @@ function setWirePorts() {
 }
 function updateScopeView() {
   const source = S.status.source_kind || $("#source").value;
-  const supported = ["uart-tap", "simulator"].includes(source);
+  const supported = ["uart-tap", "simulator"].includes(source) || twoLines();
   const map = supported && scopeView === "wire";
   $("#scopeView").classList.toggle("hidden", !supported);
   $("#wireMap").classList.toggle("hidden", !map);
@@ -689,6 +703,37 @@ function updateScopeView() {
     : "Host receive times, not a wire waveform.";
   setWirePorts();
   updateScopeTitle();
+}
+function twoLines() {
+  return Object.keys(S.status.rx_by_channel || {}).length > 1
+    || (sourceKind($("#source").value) === "serial" && !!$("#source2").value);
+}
+/* The controller writes (82) and reads (83 + 3 bytes); the display only answers. If the line labelled
+   "Display → Controller" carries writes and the other one doesn't, the two adapters are the wrong way round. */
+function checkSwapped() {
+  if (!S.status.running || S.swapWarned) return;
+  const n = { "ctrl→disp": 0, "disp→ctrl": 0 };
+  for (const f of S.frames.slice(-400)) if (f.dwin && ["write", "request"].includes(f.dwin.kind) && f.channel in n) n[f.channel]++;
+  if (n["disp→ctrl"] < 5 || n["ctrl→disp"] > 0) return;
+  S.swapWarned = true;
+  const tap = sourceKind($("#source").value) === "tap";
+  const a = tap ? $("#tapController").value : $("#source").value, b = tap ? $("#tapDisplay").value : $("#source2").value;
+  $("#srcHint").innerHTML = `<span class="nodata">⚠ Directions are swapped: <b>${esc(b)}</b> carries the controller's writes but is labelled Display → Controller.</span>
+    <button class="primary tiny" id="swapPorts">Swap ${esc(a)} ↔ ${esc(b)} and restart</button>`;
+  $("#hintbar").classList.add("problem");
+  $("#swapPorts").onclick = swapPorts;
+}
+async function swapPorts() {
+  const tap = sourceKind($("#source").value) === "tap";
+  const [x, y] = tap ? ["#tapController", "#tapDisplay"] : ["#source", "#source2"];
+  const a = $(x).value, b = $(y).value;
+  if (S.status.running) await toggleStart();
+  if (!tap) { $("#source").value = b; onSourceChange(); }
+  else { $(x).value = b; store("tl.tapController", b); }
+  $(y).value = a; if (tap) store("tl.tapDisplay", a);
+  S.swapWarned = false;
+  await toggleStart();
+  toast(`Swapped: ${b} is now Controller → Display`, "ok");
 }
 function updateScopeTitle() {
   const m = traceIndex === null ? null : S.markers[traceIndex];
@@ -1092,12 +1137,171 @@ async function detect() {
   } catch (e) { $("#detLabel").textContent = e.message; }
 }
 
+/* ---------------- side by side: one column per direction ---------------- */
+const SPLIT_ROWS = 600;
+const LANES = [["ctrl→disp", "Controller → Display", "controller", "c2d"], ["disp→ctrl", "Display → Controller", "display", "d2c"]];
+function setLayout(mode, remember) {
+  S.layout = mode === "split" ? "split" : "one";
+  if (remember) store("tl.layout", S.layout);
+  $("#layoutMode").value = S.layout;
+  $("#framesPane").classList.toggle("split", S.layout === "split");
+  $("#splitView").classList.toggle("hidden", S.layout !== "split");
+  $("#direction").disabled = S.layout === "split";
+  if (S.layout === "split") renderSplit(); else renderAll();
+}
+let splitTimer = null;
+function splitSoon() { if (!splitTimer) splitTimer = setTimeout(() => { splitTimer = null; renderSplit(); }, 250); }
+function laneHead(ch, name, side, cls, frames) {
+  const st = S.status || {}, bytes = (st.rx_by_channel || {})[ch] || 0;
+  const port = (st.tap_ports || {})[side] || "";
+  const last = frames.length ? frames[frames.length - 1].t_start : null;
+  const age = last === null ? null : Date.now() / 1000 - last;
+  const live = st.running && age !== null && age < 3;
+  const state = !st.running && !frames.length ? "not recording" : !bytes && !frames.length ? "no data yet"
+    : live ? "receiving" : age !== null ? `quiet for ${age < 120 ? Math.round(age) + " s" : Math.round(age / 60) + " min"}` : "";
+  return `<div class="lane-head ${cls}"><b>${esc(name)}</b><span class="mono">${esc(port)}</span>
+    <span class="lane-state${live ? " live" : ""}">${esc(state)}</span><span class="mono">${bytes.toLocaleString()} B · ${frames.length.toLocaleString()} msg</span></div>`;
+}
+function renderSplit() {
+  const view = $("#splitView");
+  if (!view || S.layout !== "split") return;
+  const keep = {}, follow = S.follow;
+  $$("#splitView .lane-rows").forEach(el => keep[el.dataset.ch] = el.scrollTop);
+  const text = $("#filter").value.trim().toLowerCase();
+  const markers = S.markers.map((m, i) => ({ m, i })).sort((a, b) => a.m.t - b.m.t);
+  const others = [...new Set(S.frames.map(f => f.channel))].filter(c => !LANES.some(l => l[0] === c));
+  const lanes = LANES.concat(others.map(c => [c, chanLabel(c), "", chanClass(c)]));
+  view.style.setProperty("--lanes", lanes.length);
+  view.innerHTML = lanes.map(([ch, name, side, cls]) => {
+    const all = S.frames.filter(f => f.channel === ch && (!text || passesFilter(f)));
+    const list = all.slice(-SPLIT_ROWS);
+    let html = "", mi = 0;
+    const firstT = list.length ? list[0].t_start : -Infinity;
+    while (mi < markers.length && markers[mi].m.t < firstT) mi++;
+    for (const f of list) {
+      while (mi < markers.length && markers[mi].m.t <= f.t_start) { html += markerRow(markers[mi].m, markers[mi].i); mi++; }
+      html += frameRow(f);
+    }
+    for (; mi < markers.length; mi++) html += markerRow(markers[mi].m, markers[mi].i);
+    const empty = all.length ? "" : `<p class="lane-empty">${ch === "disp→ctrl" ? "Nothing yet. The display only talks when it is touched or asked: touch a button." : "Nothing yet."}</p>`;
+    return `<section class="lane-col">${laneHead(ch, name, side, cls, all)}<div class="lane-rows" data-ch="${esc(ch)}">${html}${empty}</div></section>`;
+  }).join("");
+  $$("#splitView .lane-rows").forEach(el => { el.scrollTop = follow ? el.scrollHeight : keep[el.dataset.ch] ?? el.scrollHeight; });
+  if (S.selected !== null) $$(`#splitView .frow[data-id="${S.selected}"]`).forEach(r => r.classList.add("sel"));
+}
+function jumpSplit(i) {
+  S.follow = false; $("#follow").checked = false;
+  $$("#splitView .lane-rows").forEach(col => {
+    const row = col.querySelector(`[data-marker="${i}"]`);
+    if (row) col.scrollTop = row.offsetTop - col.clientHeight / 2;
+  });
+}
+function wireSplit() {
+  setLayout(store("tl.layout") || "one");
+  $("#layoutMode").onchange = e => setLayout(e.target.value, true);
+  $("#splitView").addEventListener("click", e => {
+    const b = e.target.closest(".b"), row = e.target.closest(".frow"), mark = e.target.closest("[data-marker]");
+    if (b) highlightOffset(+b.dataset.off);
+    if (row) selectFrame(+row.dataset.id);
+    if (mark) { whatChanged(+mark.dataset.marker); jumpSplit(+mark.dataset.marker); }
+  });
+  $("#splitView").addEventListener("wheel", e => {
+    if (S.follow && e.deltaY < 0) { S.follow = false; $("#follow").checked = false; }
+  }, { passive: true });
+  $("#filter").addEventListener("input", () => { if (S.layout === "split") renderSplit(); });
+  $("#follow").addEventListener("change", () => { if (S.layout === "split") renderSplit(); });
+  setInterval(() => { checkSwapped(); if (twoLines() && $("#scopeView").classList.contains("hidden")) updateScopeView(); }, 1500);
+  setInterval(() => { if (S.layout === "split" && S.status?.running) $$("#splitView .lane-col").forEach((c, n) => {
+    const lane = LANES[n]; if (!lane) return;
+    const fr = S.frames.filter(f => f.channel === lane[0]);
+    c.querySelector(".lane-head").outerHTML = laneHead(lane[0], lane[1], lane[2], lane[3], fr);
+  }); }, 1000);
+}
+
+/* ---------------- check which adapter is on which line ---------------- */
+async function checkPorts() {
+  const seconds = 5;
+  openModal(`<h3>Checking every adapter</h3><p>Listening for ${seconds} s, nothing is sent. <b>Touch a button on the display now</b>: its line is quiet until it is touched.</p>
+    <div class="progress"><div id="cpBar"></div></div>`);
+  requestAnimationFrame(() => { const bar = $("#cpBar"); if (bar) { bar.style.transition = `width ${seconds}s linear`; bar.style.width = "100%"; } });
+  let r;
+  try { r = await api("ports/check", { seconds, config: currentConfig("") }); }
+  catch (e) { openModal(`<h3>Check failed</h3><p>${esc(e.message)}</p><div class="actions"><button class="ghost" data-close>Close</button></div>`); return; }
+  const what = { controller: ["Controller TX", "ok", "the controller writes to the display on this line"], display: ["Display TX", "ok", "the display sends touches or answers on this line"],
+    quiet: ["Quiet", "", "no bytes: wrong wire, or the display was not touched"], not_dwin: ["Not DWIN", "bad", "bytes, but not DWIN messages: check baud rate and the wire"],
+    busy: ["In use", "", "Tapline is recording on it"], error: ["Can't open", "bad", "another program may be using it"] };
+  const rows = r.ports.map(p => {
+    const [title, cls, note] = what[p.verdict] || [p.verdict, "", ""];
+    return `<tr><td class="mono"><b>${esc(p.port)}</b></td><td><span class="badge ${cls}">${esc(title)}</span></td>
+      <td>${p.bytes ? `${p.bytes} B · ${p.messages} messages` : ""}<div class="muted small">${esc(p.sample || note)}${p.error ? " · " + esc(p.error) : ""}</div></td></tr>`;
+  }).join("");
+  const ctrl = r.ports.filter(p => p.verdict === "controller"), disp = r.ports.filter(p => p.verdict === "display");
+  const quiet = r.ports.filter(p => p.verdict === "quiet");
+  let pick = null;
+  if (ctrl.length === 1 && disp.length === 1) pick = [ctrl[0].port, disp[0].port, ""];
+  else if (ctrl.length === 1 && !disp.length && quiet.length === 1) pick = [ctrl[0].port, quiet[0].port, " The other adapter was quiet, so it is probably on the display's line; touch the display after starting to confirm."];
+  openModal(`<h3>What each adapter hears</h3><p class="muted">${esc(r.config)} · ${r.seconds} s each, all at the same time.</p>
+    <table class="kv">${rows}</table>
+    ${pick ? `<p>Use <b>${esc(pick[0])}</b> for Controller TX and <b>${esc(pick[1])}</b> for Display TX.${esc(pick[2])}</p>` : r.ports.length < 2 ? `<p>Only one adapter found. Plug in the second one and press ↻.</p>` : `<p>Can't tell the two lines apart yet. Touch the display during the check, or try again.</p>`}
+    <div class="actions">${pick ? `<button class="primary" id="cpUse">Use these in UART tap</button>` : ""}<button class="ghost" data-close>Close</button></div>`);
+  if (pick) $("#cpUse").onclick = () => {
+    $("#source").value = "uart-tap"; onSourceChange();
+    $("#tapController").value = pick[0]; store("tl.tapController", pick[0]);
+    $("#tapDisplay").value = pick[1]; store("tl.tapDisplay", pick[1]);
+    closeModal(); toast("UART tap set up: press Start capture", "ok");
+  };
+}
+
+/* ---------------- DWIN display variables ---------------- */
+async function renderDwin() {
+  if ($("#tab-dwin").classList.contains("hidden") || $("#dwinOut").contains(document.activeElement)) return;
+  const r = await api("dwin");
+  if ($("#dwinOut").contains(document.activeElement)) return;  // started typing a name meanwhile
+  $("#dwinFraming").classList.toggle("hidden", r.framed);
+  $("#dwinState").textContent = !r.total ? "No messages yet. Start a capture."
+    : !r.decoded ? `None of the ${r.total} messages look like DWIN (5A A5 …). ${r.framed ? "Check the baud rate, or that RX is on the right wire." : "Press Split as DWIN messages first."}`
+    : `${r.decoded} of ${r.total} messages understood · ${r.two_wires ? "both directions" : "one direction only"} · ${r.acks} confirmations · CRC ${r.crc ? "used" : "not used"}${r.pages.length ? ` · last page ${r.pages[r.pages.length - 1].page}` : ""}`;
+  const codes = r.rows.flatMap(v => v.codes.map(c => ({ v, c })));
+  const buttons = codes.length ? `<h4>Buttons</h4><p class="muted small">Codes the display sends when touched. Press Space after a touch and type its name: the mark names the touch just before it.</p>` +
+    codes.map(({ v, c }) => `<div class="dwrow dwkey"><span class="mono">${esc(v.label)} = <b>${esc(c.data)}</b></span>
+      <input data-dwin-name data-space="${v.space}" data-addr="${v.addr}" data-code="${esc(c.data)}" value="${esc(c.name)}" placeholder="${esc(c.marks[0] || "button name…")}" maxlength="80" aria-label="Name for code ${esc(c.data)}">
+      <span class="muted">${c.count}× touched${c.marks.length ? ` · marked as ${esc(c.marks.join(", "))}` : ""}</span></div>`).join("") : "";
+  const pretty = v => v.text === "" ? `blank text (${v.max_bytes} bytes)` : v.text ? `"${v.text}"` : !v.values ? "not seen"
+    : v.values.length === 1 ? `${v.values[0]} (0x${v.values[0].toString(16).toUpperCase().padStart(4, "0")})${v.colour ? ` · ${v.colour}?` : ""}`
+    : v.values.slice(0, 8).join(", ") + (v.values.length > 8 ? " …" : "");
+  $("#dwinOut").innerHTML = buttons + `<h4>Variables</h4>` + r.rows.map(v => {
+    const flow = [v.write && `written ${v.write}×`, v.request && `read ${v.request}×`, v.answer && `answered ${v.answer}×`, v.touch && `touched ${v.touch}×`].filter(Boolean).join(" · ");
+    return `<div class="dwrow"><button type="button" class="ghost tiny mono" data-dwin-frame="${v.last_id}" title="Show the latest message">${esc(v.label)}</button>
+      <input data-dwin-name data-space="${v.space}" data-addr="${v.addr}" value="${esc(v.name)}" placeholder="${esc(v.system || "name…")}" maxlength="80" aria-label="Name for ${esc(v.label)}">
+      <b class="mono" title="${esc(v.distinct.join("  |  "))}">${esc(pretty(v))}</b>
+      <span class="muted">${esc(v.role)} · ${esc(v.type)}${v.period ? ` · every ${v.period.toFixed(2)} s` : ""}</span>
+      <span class="muted">${flow}${v.changes ? ` · changed ${v.changes}×` : ""}${v.pages.length ? ` · pages ${v.pages.join(", ")}` : ""}</span></div>`;
+  }).join("");
+}
+function wireDwin() {
+  $("#dwinFraming").onclick = async () => {
+    await applyFraming({ kind: "length", header: "5A A5", len_offset: 2, len_size: 1, len_adjust: 0 });
+    safe(renderDwin);
+  };
+  $("#dwinOut").onclick = e => {
+    const b = e.target.closest("[data-dwin-frame]");
+    if (b && S.byId.has(+b.dataset.dwinFrame)) { selectFrame(+b.dataset.dwinFrame, true); switchTab("inspect"); }
+  };
+  $("#dwinOut").onchange = e => {
+    const i = e.target.closest("[data-dwin-name]");
+    if (i) safe(() => api("dwin/name", { space: i.dataset.space, addr: +i.dataset.addr, name: i.value, ...(i.dataset.code ? { code: i.dataset.code } : {}) }));
+  };
+  $("#dwinOut").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
+  setInterval(() => renderDwin().catch(() => {}), 1500);
+}
+
 /* ---------------- tabs, modal, tooltip ---------------- */
 function switchTab(name) {
   $$(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   $$(".tab-body").forEach(b => b.classList.toggle("hidden", b.id !== "tab-" + name));
   if (name === "protocol" || name === "map") safe(renderProtocol);
   if (name === "events") renderMarkers();
+  if (name === "dwin") safe(renderDwin);
 }
 function openModal(html) { $("#modalCard").innerHTML = html; $("#modal").classList.remove("hidden"); }
 function closeModal() { $("#modal").classList.add("hidden"); }
@@ -1242,6 +1446,9 @@ function bind() {
   $("#copyHex").onclick = () => { const f = S.byId.get(S.selected); if (f) navigator.clipboard?.writeText(f.hex).then(() => toast("Copied")).catch(() => toast(f.hex)); };
   $("#editSend").onclick = editAndSend;
   $$(".tabs button").forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+  wireDwin();
+  wireSplit();
+  $("#checkPorts").onclick = checkPorts;
   $("#settingsToggle").onclick = () => setSetupFolded(!$("#connection").classList.contains("capture-folded"));
   $("#markBtn").onclick = openMarker;
   $("#markerForm").onsubmit = addMarker;

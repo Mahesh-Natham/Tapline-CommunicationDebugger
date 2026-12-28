@@ -18,7 +18,7 @@ import base64
 import binascii
 
 from .ai_export import build_report
-from . import autodetect, la_sim, modbus, protocol as P
+from . import autodetect, dwin, la_sim, modbus, protocol as P
 from .sources import can_source, sigrok
 from .sources.base import SourceError
 from .checksums import ChecksumSpec, check, find_checksums
@@ -130,7 +130,25 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
         mb = modbus_of(f)
         if mb:
             d["modbus"] = mb
+        else:
+            dw = dwin.decode(f.data)
+            if dw:
+                d["dwin"] = dw
         return d
+
+    dwin_table = dwin.Table()
+
+    def dwin_json():
+        root = engine.project.root if engine.project else None
+        rule = rule_to_json(engine.rule)
+        return {**dwin_table.update(engine.frames).to_json(dwin.load_names(root), engine.markers),
+                "framed": all(rule.get(k) == v for k, v in dwin.FRAMING.items())}
+
+    def dwin_spec():
+        t = dwin_json()
+        return dwin.spec(t, {"source": engine.source_label or "", "two_wires": t["two_wires"],
+                             "project": engine.project.name if engine.project else "",
+                             "capture": engine.session_name or ""})
 
     async def body(req: Request) -> dict:
         try:
@@ -146,6 +164,27 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
     @app.get("/api/ports")
     async def ports():
         return {"ports": await asyncio.to_thread(list_ports)}
+
+    @app.post("/api/ports/check")
+    async def ports_check(req: Request):
+        """Listen on every adapter at once (never transmits) and report what each one hears."""
+        d = await body(req)
+        seconds = min(10.0, max(1.0, float(d.get("seconds", 4))))
+        base = SerialConfig.from_json({"port": "", **(d.get("config") or {})})
+        ports = [p["device"] for p in await asyncio.to_thread(list_ports)]
+        busy = {s.cfg.port for s in engine.sources if getattr(s, "cfg", None)} if engine.running else set()
+
+        async def one(port):
+            if port in busy:
+                return {"port": port, "verdict": "busy"}
+            cfg = SerialConfig(port, base.baud, base.bytesize, base.parity, base.stopbits)
+            try:
+                data, _ = await read_window(cfg, seconds, min_bytes=1 << 30, max_s=seconds)
+            except Exception as e:  # port vanished, access denied, ...
+                return {"port": port, "verdict": "error", "error": str(e)}
+            return {"port": port, **dwin.line_report(data)}
+
+        return {"seconds": seconds, "config": base.label(), "ports": list(await asyncio.gather(*map(one, ports)))}
 
     @app.get("/api/options")
     async def options():
@@ -576,6 +615,47 @@ def create_app(project: str = "Default", base: Path | None = None) -> FastAPI:
                         " ".join(sorted(f.flags)), json.dumps(dec, ensure_ascii=False) if dec else ""])
         return Response(buf.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": 'attachment; filename="tapline-frames.csv"'})
+
+    # -- DWIN displays -------------------------------------------------------------
+    @app.get("/api/dwin")
+    async def dwin_variables():
+        return dwin_json()
+
+    @app.post("/api/dwin/name")
+    async def dwin_name(req: Request):
+        d = await body(req)
+        if not engine.project:
+            raise ValueError("Open a project first")
+        code = d.get("code")
+        dwin.save_name(engine.project.root, str(d.get("space", "var")), int(d.get("addr", -1)), d.get("name") or "",
+                       str(code) if code is not None else None)
+        return {"ok": True}
+
+    @app.get("/api/export/dwin-spec.md")
+    async def export_dwin_spec_md():
+        return Response(dwin.spec_markdown(dwin_spec()), media_type="text/markdown; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="display-interface-spec.md"'})
+
+    @app.get("/api/export/dwin-spec.json")
+    async def export_dwin_spec_json():
+        return Response(json.dumps(dwin_spec(), indent=2, ensure_ascii=False), media_type="application/json",
+                        headers={"Content-Disposition": 'attachment; filename="display-interface-spec.json"'})
+
+    @app.get("/api/export/dwin.csv")
+    async def export_dwin():
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["address", "name", "system use", "role", "type", "every (s)", "written by controller",
+                    "asked by controller", "answered by display", "touch messages", "changes", "lowest", "highest",
+                    "last values", "text", "last bytes", "values seen"])
+        for r in dwin_json()["rows"]:
+            w.writerow([r["label"], r["name"], r["system"] or "", r["role"], r["type"],
+                        f"{r['period']:.2f}" if r["period"] else "", r["write"], r["request"], r["answer"], r["touch"],
+                        r["changes"], "" if r["lo"] is None else r["lo"], "" if r["hi"] is None else r["hi"],
+                        " ".join(map(str, r["values"] or [])), r["text"] or "", r["data"] or "",
+                        " | ".join(r["distinct"]) + (" | ..." if r["more"] else "")])
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="tapline-dwin-variables.csv"'})
 
     @app.get("/api/export/ai.md")
     async def export_ai():
